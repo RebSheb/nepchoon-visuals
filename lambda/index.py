@@ -7,6 +7,7 @@ from gremlin_python.driver.aiohttp.transport import AiohttpTransport
 import logging
 from io import BytesIO
 import re
+from event_handlers import EVENT_HANDLERS
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -37,8 +38,10 @@ def submit_query(g, query, bindings):
 
 def process_cloudtrail_event(g, cloudtrail_event):
     """Process a single CloudTrail event."""
-    user_identity = cloudtrail_event.get('userIdentity', {})
     event_name = cloudtrail_event.get('eventName', '')
+    
+    # Process user and action first
+    user_identity = cloudtrail_event.get('userIdentity', {})
     event_time = cloudtrail_event.get('eventTime', '')
     event_source = cloudtrail_event.get('eventSource', '')
     aws_region = cloudtrail_event.get('awsRegion', '')
@@ -142,50 +145,12 @@ def process_cloudtrail_event(g, cloudtrail_event):
         """
         submit_query(g, relationship_query, {})
 
-    # Process EC2 instance relationships
-    if event_name == 'RunInstances':
-        response = cloudtrail_event.get('responseElements', {})
-        instances = response.get('instancesSet', {}).get('items', [])
-        
-        for instance in instances:
-            instance_id = instance.get('instanceId')
-            if instance_id:
-                instance_arn = f"arn:aws:ec2:{aws_region}:{account_id}:instance/{instance_id}"
-                add_resource_vertex(instance_arn, 'AWS::EC2::Instance', instance)
-
-                # Process Security Groups
-                for sg in instance.get('groupSet', {}).get('items', []):
-                    sg_id = sg.get('groupId')
-                    if sg_id:
-                        sg_arn = f"arn:aws:ec2:{aws_region}:{account_id}:security-group/{sg_id}"
-                        add_resource_vertex(sg_arn, 'AWS::EC2::SecurityGroup', sg)
-                        add_resource_relationship(instance_arn, sg_arn, 'USES_SECURITY_GROUP')
-
-                # Process Network Interfaces
-                for eni in instance.get('networkInterfaceSet', {}).get('items', []):
-                    eni_id = eni.get('networkInterfaceId')
-                    if eni_id:
-                        eni_arn = f"arn:aws:ec2:{aws_region}:{account_id}:network-interface/{eni_id}"
-                        add_resource_vertex(eni_arn, 'AWS::EC2::NetworkInterface', eni)
-                        add_resource_relationship(instance_arn, eni_arn, 'HAS_NETWORK_INTERFACE')
-
-                # Process EBS Volumes
-                for volume in instance.get('blockDeviceMapping', []):
-                    volume_id = volume.get('ebs', {}).get('volumeId')
-                    if volume_id:
-                        volume_arn = f"arn:aws:ec2:{aws_region}:{account_id}:volume/{volume_id}"
-                        add_resource_vertex(volume_arn, 'AWS::EC2::Volume', volume)
-                        add_resource_relationship(instance_arn, volume_arn, 'HAS_VOLUME')
-
-    # Process other resource relationships based on event type
-    elif event_name == 'AttachVolume':
-        params = cloudtrail_event.get('requestParameters', {})
-        volume_id = params.get('volumeId')
-        instance_id = params.get('instanceId')
-        if volume_id and instance_id:
-            volume_arn = f"arn:aws:ec2:{aws_region}:{account_id}:volume/{volume_id}"
-            instance_arn = f"arn:aws:ec2:{aws_region}:{account_id}:instance/{instance_id}"
-            add_resource_relationship(instance_arn, volume_arn, 'HAS_VOLUME')
+    # Handle specific event types
+    if event_name in EVENT_HANDLERS:
+        try:
+            EVENT_HANDLERS[event_name](g, cloudtrail_event, aws_region, account_id)
+        except Exception as e:
+            logger.error(f"Error processing event {event_name}: {str(e)}")
 
 def handler(event, context):
     g = None
