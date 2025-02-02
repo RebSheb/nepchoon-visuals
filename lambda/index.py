@@ -8,6 +8,7 @@ import logging
 from io import BytesIO
 import re
 from event_handlers import EVENT_HANDLERS
+from utils.graph_helpers import sanitize_value
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -34,6 +35,8 @@ def get_gremlin_client():
 
 def submit_query(g, query, bindings):
     """Submit a query and wait for the result."""
+    logger.info(f"Executing query: {query}")
+    logger.info(f"With bindings: {bindings}")
     return g.submit(query, bindings).all().result()
 
 def process_cloudtrail_event(g, cloudtrail_event):
@@ -45,6 +48,7 @@ def process_cloudtrail_event(g, cloudtrail_event):
     event_time = cloudtrail_event.get('eventTime', '')
     event_source = cloudtrail_event.get('eventSource', '')
     aws_region = cloudtrail_event.get('awsRegion', '')
+    account_id = cloudtrail_event.get('recipientAccountId', '')
     request_params = json.dumps(cloudtrail_event.get('requestParameters', {}))
     response_elements = json.dumps(cloudtrail_event.get('responseElements', {}))
     error_code = cloudtrail_event.get('errorCode', '')
@@ -92,16 +96,16 @@ def process_cloudtrail_event(g, cloudtrail_event):
     # Enhanced Action vertex creation
     action_query = f"""
         g.addV('Action')
-            .property('name', '{event_name}')
-            .property('timestamp', '{event_time}')
-            .property('source', '{event_source}')
-            .property('region', '{aws_region}')
-            .property('requestParameters', '{request_params}')
-            .property('responseElements', '{response_elements}')
-            .property('errorCode', '{error_code}')
-            .property('errorMessage', '{error_message}')
-            .property('sourceIP', '{source_ip}')
-            .property('userAgent', '{user_agent}')
+            .property('name', '{sanitize_value(event_name)}')
+            .property('timestamp', '{sanitize_value(event_time)}')
+            .property('source', '{sanitize_value(event_source)}')
+            .property('region', '{sanitize_value(aws_region)}')
+            .property('requestParameters', '{sanitize_value(request_params)}')
+            .property('responseElements', '{sanitize_value(response_elements)}')
+            .property('errorCode', '{sanitize_value(error_code)}')
+            .property('errorMessage', '{sanitize_value(error_message)}')
+            .property('sourceIP', '{sanitize_value(source_ip)}')
+            .property('userAgent', '{sanitize_value(user_agent)}')
     """
     submit_query(g, action_query, {})
     

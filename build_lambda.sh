@@ -20,13 +20,25 @@ pip install --target ./package \
     attrs==23.2.0 \
     boto3
 
+# Create the directory structure in the package
+mkdir -p package/event_handlers
+mkdir -p package/utils
+
+# Copy the Python files
+cp index.py package/
+cp event_handlers/*.py package/event_handlers/
+cp utils/*.py package/utils/
+
+# Create __init__.py files if they don't exist
+touch package/event_handlers/__init__.py
+touch package/utils/__init__.py
+
 # Create zip file
 cd package
 zip -r ../lambda.zip .
-cd ..
-zip -g lambda.zip index.py
 
 # Clean up
+cd ..
 rm -rf package
 
 echo "Lambda package created successfully" 

@@ -1,5 +1,5 @@
 import json
-from ..utils.graph_helpers import add_resource_vertex, add_resource_relationship
+from utils.graph_helpers import add_resource_vertex, add_resource_relationship
 
 def handle_run_instances(g, event, region, account_id):
     """Handle EC2 RunInstances event."""

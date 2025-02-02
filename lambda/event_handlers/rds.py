@@ -1,5 +1,5 @@
 import json
-from ..utils.graph_helpers import add_resource_vertex, add_resource_relationship
+from utils.graph_helpers import add_resource_vertex, add_resource_relationship
 
 def handle_create_db_instance(g, event, region, account_id):
     """Handle RDS CreateDBInstance event."""
