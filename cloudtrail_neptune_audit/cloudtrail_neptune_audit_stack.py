@@ -1,19 +1,134 @@
 from aws_cdk import (
-    # Duration,
     Stack,
-    # aws_sqs as sqs,
+    aws_neptune as neptune,
+    aws_ec2 as ec2,
+    aws_s3 as s3,
+    aws_cloudtrail as cloudtrail,
+    aws_lambda as lambda_,
+    aws_iam as iam,
+    aws_s3_notifications as s3n,
+    aws_kms as kms,
+    RemovalPolicy,
+    Duration,
+    CfnOutput,
 )
 from constructs import Construct
 
-class CloudtrailNeptuneAuditStack(Stack):
 
+class CloudtrailNeptuneAuditStack(Stack):
     def __init__(self, scope: Construct, construct_id: str, **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
-        # The code that defines your stack goes here
+        # Create VPC for Neptune
+        vpc = ec2.Vpc(self, "NeptuneVPC", max_azs=2, nat_gateways=1)
 
-        # example resource
-        # queue = sqs.Queue(
-        #     self, "CloudtrailNeptuneAuditQueue",
-        #     visibility_timeout=Duration.seconds(300),
-        # )
+        # Create Neptune Key
+        neptune_key = kms.Key(self, "NeptuneKey", enable_key_rotation=True)
+
+        # Create security group for Neptune
+        neptune_sg = ec2.SecurityGroup(
+            self,
+            "NeptuneSecurityGroup",
+            vpc=vpc,
+            description="Security group for Neptune database",
+        )
+
+        neptune_sg.add_ingress_rule(
+            peer=ec2.Peer.ipv4(vpc.vpc_cidr_block),
+            connection=ec2.Port.tcp(8182),
+            description="Allow Neptune access from within VPC",
+        )
+
+        # Create Neptune Subnet Group
+        neptune_subnet_group = neptune.CfnDBSubnetGroup(
+            self,
+            "NeptuneSubnetGroup",
+            db_subnet_group_description="Subnet group for Neptune database",
+            subnet_ids=vpc.select_subnets(
+                subnet_type=ec2.SubnetType.PRIVATE_WITH_NAT
+            ).subnet_ids,
+        )
+
+        # Create Neptune Cluster
+        neptune_cluster = neptune.CfnDBCluster(
+            self,
+            "AuditDatabase",
+            db_subnet_group_name=neptune_subnet_group.ref,
+            vpc_security_group_ids=[neptune_sg.security_group_id],
+            engine_version="1.2.0.0",
+            deletion_protection=False,  # For development - change for production
+            kms_key_id=neptune_key.key_id,
+            storage_encrypted=True,
+        )
+
+        # Create Neptune Instance
+        neptune_instance = neptune.CfnDBInstance(
+            self,
+            "NeptuneInstance",
+            db_cluster_identifier=neptune_cluster.ref,
+            db_instance_class="db.t4g.medium",
+        )
+
+        # Create S3 bucket for CloudTrail logs
+        cloudtrail_bucket = s3.Bucket(
+            self,
+            "CloudTrailLogsBucket",
+            removal_policy=RemovalPolicy.DESTROY,  # For development - change for production
+            auto_delete_objects=True,  # For development - change for production
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+        )
+
+        # Create CloudTrail trail
+        trail = cloudtrail.Trail(
+            self,
+            "AuditTrail",
+            bucket=cloudtrail_bucket,
+            is_multi_region_trail=True,
+            include_global_service_events=True,
+        )
+
+        # Create Lambda function for processing logs
+        processor_function = lambda_.Function(
+            self,
+            "LogProcessorFunction",
+            runtime=lambda_.Runtime.PYTHON_3_11,
+            handler="index.handler",
+            code=lambda_.Code.from_asset("lambda/lambda.zip"),
+            environment={
+                "NEPTUNE_ENDPOINT": neptune_cluster.attr_endpoint,
+                "NEPTUNE_PORT": "8182",
+                "REGION": self.region,
+            },
+            timeout=Duration.minutes(5),
+            vpc=vpc,
+            security_groups=[neptune_sg],
+        )
+
+        # Grant Neptune access to Lambda
+        processor_function.add_to_role_policy(
+            iam.PolicyStatement(
+                actions=["neptune-db:*"],
+                resources=[
+                    f"arn:aws:neptune-db:{self.region}:{self.account}:{neptune_cluster.ref}/*"
+                ],
+            )
+        )
+
+        processor_function.add_to_role_policy(
+            iam.PolicyStatement(
+                actions=["kms:Decrypt*", "kms:Encrypt*", "kms:GenerateDataKey*"],
+                resources=[neptune_key.key_arn],
+            )
+        )
+
+        # Grant S3 read access to Lambda
+        cloudtrail_bucket.grant_read(processor_function)
+
+        # Add S3 notification to Lambda with prefix and suffix filters
+        cloudtrail_bucket.add_event_notification(
+            s3.EventType.OBJECT_CREATED,
+            s3n.LambdaDestination(processor_function), # type: ignore
+        )
+
+        # Output the Neptune endpoint
+        CfnOutput(self, "NeptuneClusterEndpoint", value=neptune_cluster.attr_endpoint)
