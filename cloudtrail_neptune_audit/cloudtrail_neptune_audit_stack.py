@@ -11,6 +11,8 @@ from aws_cdk import (
     RemovalPolicy,
     Duration,
     CfnOutput,
+    aws_events as events,
+    aws_events_targets as targets,
 )
 from constructs import Construct
 
