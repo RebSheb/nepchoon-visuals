@@ -1,18 +1,11 @@
 
-# Welcome to your CDK Python project!
+# Neptune Audit Visualizer
 
-This is a blank project for CDK development with Python.
+This is a test project to be able to visualize AWS CloudTrail API Calls and relationships between AWS resources using AWS Config. 
 
-The `cdk.json` file tells the CDK Toolkit how to execute your app.
+This can actively ingest CloudTrail data from S3 into Neptune and successfully display actions taken against a resource and by whom, including a history of resource change if it is tracked in Config.
 
-This project is set up like a standard Python project.  The initialization
-process also creates a virtualenv within this project, stored under the `.venv`
-directory.  To create the virtualenv it assumes that there is a `python3`
-(or `python` for Windows) executable in your path with access to the `venv`
-package. If for any reason the automatic creation of the virtualenv fails,
-you can create the virtualenv manually.
-
-To manually create a virtualenv on MacOS and Linux:
+To deploy this, follow the steps below.
 
 ```
 $ python3 -m venv .venv
