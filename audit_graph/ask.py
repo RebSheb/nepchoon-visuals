@@ -694,7 +694,77 @@ def _clip_json(payload: Any) -> str:
     text = json.dumps(payload, default=str)
     if len(text) <= MAX_TOOL_RESULT_CHARS:
         return text
-    return text[: MAX_TOOL_RESULT_CHARS - 15] + '..."}truncated"'
+    trimmed = _trim_json_value(payload)
+    if isinstance(trimmed, dict):
+        trimmed = dict(trimmed)
+        trimmed["truncated"] = True
+    elif isinstance(trimmed, list):
+        trimmed = {"items": trimmed, "truncated": True}
+    else:
+        trimmed = {"value": trimmed, "truncated": True}
+    text = json.dumps(trimmed, default=str)
+    while len(text) > MAX_TOOL_RESULT_CHARS:
+        smaller = _shrink_json_value(trimmed)
+        if smaller == trimmed:
+            return json.dumps(
+                {
+                    "truncated": True,
+                    "note": "tool result exceeded the size limit",
+                }
+            )
+        trimmed = smaller
+        text = json.dumps(trimmed, default=str)
+    return text
+
+
+def _trim_json_value(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _trim_json_value(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_trim_json_value(item) for item in value[:20]]
+    if isinstance(value, str) and len(value) > 240:
+        return value[:237] + "..."
+    return value
+
+
+def _shrink_json_value(value: Any) -> Any:
+    if isinstance(value, dict):
+        lists = [
+            (key, item)
+            for key, item in value.items()
+            if isinstance(item, list) and item
+        ]
+        if lists:
+            key, items = max(lists, key=lambda pair: len(pair[1]))
+            shrunk = dict(value)
+            shrunk[key] = items[:-1]
+            return shrunk
+        strings = [
+            (key, item)
+            for key, item in value.items()
+            if isinstance(item, str) and len(item) > 24
+        ]
+        if strings:
+            key, text = max(strings, key=lambda pair: len(pair[1]))
+            shrunk = dict(value)
+            shrunk[key] = text[: max(12, len(text) // 2)]
+            return shrunk
+        nested = [
+            key
+            for key, item in value.items()
+            if isinstance(item, (dict, list)) and item
+        ]
+        if nested:
+            key = nested[-1]
+            shrunk = dict(value)
+            shrunk[key] = _shrink_json_value(value[key])
+            return shrunk
+        return value
+    if isinstance(value, list) and value:
+        return value[:-1]
+    if isinstance(value, str) and len(value) > 24:
+        return value[: max(12, len(value) // 2)]
+    return value
 
 
 def _compact_summary(payload: dict[str, Any]) -> dict[str, Any]:

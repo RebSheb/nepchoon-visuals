@@ -5,7 +5,7 @@ from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from audit_graph.ask import ALLOWED_TOOLS, _select_citations, completions_url
+from audit_graph.ask import ALLOWED_TOOLS, _clip_json, _select_citations, completions_url
 from audit_graph.demo_server import serve
 from audit_graph.ingest import ingest_path
 from audit_graph.store import SqliteStore
@@ -127,6 +127,25 @@ def test_viewer_escapes_model_output():
     css = (ROOT / "viewer" / "styles.css").read_text()
     assert "textarea { font: inherit; color: inherit; }" in css
     assert ".controls textarea::placeholder" in css
+
+
+def test_tool_results_are_trimmed_as_valid_json():
+    payload = {
+        "findings": [
+            {
+                "eventName": "StopLogging",
+                "reason": "x" * 400,
+                "principal": "bob",
+            }
+            for _ in range(40)
+        ]
+    }
+    clipped = _clip_json(payload)
+    parsed = json.loads(clipped)
+    assert parsed["truncated"] is True
+    assert len(clipped) <= 8000
+    assert isinstance(parsed["findings"], list)
+    assert parsed["findings"]
 
 
 def test_citations_prefer_records_named_in_the_answer():
