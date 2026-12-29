@@ -70,8 +70,9 @@ resource IDs are invented. Feature write-ups and screenshots are in
 - [Incident export](docs/features.md#incident-export): download the current
   view as a shareable report of principals, actions, resources, and timeline.
 - [Plain-English questions](docs/features.md#plain-english-questions): ask a
-  local OpenAI-compatible model about the graph. The model can only call
-  read-only lookups, and the answer cites the records it used.
+  local OpenAI-compatible model about the graph. The model must support
+  tool calling, it can only call read-only lookups, and the question and
+  lookup results are sent to the endpoint you configure.
 
 ## What the graph stores
 

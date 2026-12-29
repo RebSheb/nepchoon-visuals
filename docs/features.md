@@ -157,12 +157,19 @@ query functions as the rest of the viewer, for the local sample graph or
 for a deployed stack. The model cannot import logs, write graph data, or
 run an arbitrary query.
 
+The model must support OpenAI-style tool calling. A server that ignores
+tools can still reply, but the answer will not be grounded in lookups.
+The question, the tool definitions, and the lookup results are sent to
+whatever endpoint you configure. Point the viewer only at a model server
+you trust.
+
 The feature stays off unless you set both a base URL and a model name.
 The rest of the viewer works without it.
 
 ### Use it
 
-1. Start a local model server that speaks the OpenAI chat completions API.
+1. Start a local model server that speaks the OpenAI chat completions API
+   and supports tool calls.
 2. Start the demo with that server's base URL and model name:
 
 ```bash
@@ -173,6 +180,8 @@ python3 demo.py \
 
 `ASK_BASE_URL`, `ASK_MODEL`, `ASK_API_KEY`, and `ASK_TIMEOUT` do the same
 job. The API key is optional and is never sent to the browser.
+`--ask-timeout` defaults to 180 seconds so a server that unloaded while
+idle has time to reload the model.
 
 3. Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/).
 4. In **Ask a question**, type something like
@@ -181,9 +190,11 @@ job. The API key is optional and is never sent to the browser.
    matching principal, resource, unusual, sensitive, or impact view.
 
 The viewer treats log fields as untrusted input and escapes the model's
-answer before drawing it. Ask requests use the same same-origin checks as
-import. Local model servers often handle one request at a time, so the
-viewer runs one question at a time, waits up to 60 seconds for each model
+answer before drawing it. Reasoning wrapped in `<think>` tags is removed
+from the displayed answer. Citations prefer the records named in that
+answer. Ask requests use the same same-origin checks as import. Local
+model servers often handle one request at a time, so the viewer runs one
+question at a time, waits up to 180 seconds by default for each model
 response, and stops after six lookups. If the model is unreachable or too
 slow, the ask box shows that error and the other views keep working.
 
