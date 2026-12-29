@@ -14,6 +14,7 @@ from audit_graph import query
 from audit_graph.aws_query import AwsQueryError, fetch_query
 from audit_graph.ingest import (
     MAX_COMPRESSED_BYTES,
+    MAX_REPORTED_FILES,
     PayloadTooLarge,
     ingest_log_bytes,
     ingest_path,
@@ -309,15 +310,24 @@ def _import_local(store: GraphStore, body: bytes, include_read_only: bool) -> di
     except json.JSONDecodeError:
         return {"error": "import request must be JSON"}
 
-    counts = {"stored": 0, "duplicate": 0, "skipped": 0, "malformed": 0}
+    counts = {"stored": 0, "duplicate": 0, "skipped": 0, "malformed": 0, "oversized": 0}
     imported: list[str] = []
+    file_report = {"skippedFiles": [], "oversizedFiles": []}
 
     raw_path = (payload.get("path") or "").strip()
     if raw_path:
         path = Path(raw_path).expanduser()
         if not path.exists():
             return {"error": f"path not found: {path}"}
-        _merge_counts(counts, ingest_path(store, path, include_read_only=include_read_only))
+        _merge_counts(
+            counts,
+            ingest_path(
+                store,
+                path,
+                include_read_only=include_read_only,
+                file_report=file_report,
+            ),
+        )
         imported.append(str(path))
 
     for item in payload.get("files") or []:
@@ -331,16 +341,28 @@ def _import_local(store: GraphStore, body: bytes, include_read_only: bool) -> di
             counts["malformed"] += 1
             continue
         if len(data) > MAX_COMPRESSED_BYTES:
-            counts["malformed"] += 1
+            counts["oversized"] += 1
+            _note_import_file(file_report, "oversizedFiles", name)
             imported.append(name)
             continue
         try:
-            _merge_counts(
-                counts,
-                ingest_log_bytes(store, data, include_read_only=include_read_only),
+            file_counts = ingest_log_bytes(
+                store, data, include_read_only=include_read_only
             )
         except PayloadTooLarge:
-            counts["malformed"] += 1
+            counts["oversized"] += 1
+            _note_import_file(file_report, "oversizedFiles", name)
+            imported.append(name)
+            continue
+        _merge_counts(counts, file_counts)
+        if file_counts.get("oversized"):
+            _note_import_file(file_report, "oversizedFiles", name)
+        elif (
+            file_counts.get("skipped")
+            and not file_counts.get("stored")
+            and not file_counts.get("duplicate")
+        ):
+            _note_import_file(file_report, "skippedFiles", name)
         imported.append(name)
 
     if not imported:
@@ -348,6 +370,8 @@ def _import_local(store: GraphStore, body: bytes, include_read_only: bool) -> di
     return {
         "imported": ", ".join(imported),
         "counts": counts,
+        "skippedFiles": file_report["skippedFiles"][:MAX_REPORTED_FILES],
+        "oversizedFiles": file_report["oversizedFiles"][:MAX_REPORTED_FILES],
         "summary": query.summary(store),
     }
 
@@ -355,6 +379,13 @@ def _import_local(store: GraphStore, body: bytes, include_read_only: bool) -> di
 def _merge_counts(target: dict[str, int], extra: dict[str, int]) -> None:
     for key, value in extra.items():
         target[key] = target.get(key, 0) + value
+
+
+def _note_import_file(file_report: dict[str, list[str]], key: str, name: str) -> None:
+    names = file_report.setdefault(key, [])
+    clipped = name.replace("\\", "/").split("/")[-1][:120]
+    if clipped and clipped not in names and len(names) < MAX_REPORTED_FILES:
+        names.append(clipped)
 
 
 def _first(params: dict[str, list[str]], key: str) -> str:

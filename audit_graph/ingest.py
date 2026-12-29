@@ -282,10 +282,14 @@ def ingest_log_payload(
 OPTIONAL_SAMPLE_DIRS = {"import-example"}
 
 
+MAX_REPORTED_FILES = 8
+
+
 def ingest_path(
     store: GraphStore,
     path: str | Path,
     include_read_only: bool = False,
+    file_report: dict[str, list[str]] | None = None,
 ) -> dict[str, int]:
     root = Path(path)
     counts = _empty_counts()
@@ -295,23 +299,26 @@ def ingest_path(
             continue
         name = file_path.name
         normalized = str(file_path).replace("\\", "/")
+        display = _display_name(root, file_path)
         if name.endswith(".json.gz") or name.endswith(".json"):
             if "CloudTrail-Digest" in normalized:
                 counts["skipped"] += 1
+                _note_file(file_report, "skippedFiles", display)
                 continue
             try:
                 payload = _read_capped(file_path, MAX_COMPRESSED_BYTES)
             except PayloadTooLarge:
                 counts["oversized"] += 1
+                _note_file(file_report, "oversizedFiles", display)
                 continue
-            _merge_counts(
-                counts,
-                ingest_log_bytes(
-                    store, payload, include_read_only=include_read_only
-                ),
+            file_counts = ingest_log_bytes(
+                store, payload, include_read_only=include_read_only
             )
+            _merge_counts(counts, file_counts)
+            _note_ingest_file(file_report, display, file_counts)
         else:
             counts["skipped"] += 1
+            _note_file(file_report, "skippedFiles", display)
     return counts
 
 
@@ -558,3 +565,36 @@ def _empty_counts() -> dict[str, int]:
 def _merge_counts(target: dict[str, int], extra: dict[str, int]) -> None:
     for key, value in extra.items():
         target[key] = target.get(key, 0) + value
+
+
+def _display_name(root: Path, file_path: Path) -> str:
+    try:
+        if root.is_dir():
+            return str(file_path.relative_to(root)).replace("\\", "/")
+    except ValueError:
+        pass
+    return file_path.name
+
+
+def _note_file(
+    file_report: dict[str, list[str]] | None, key: str, name: str
+) -> None:
+    if file_report is None:
+        return
+    names = file_report.setdefault(key, [])
+    if name and name not in names and len(names) < MAX_REPORTED_FILES:
+        names.append(name)
+
+
+def _note_ingest_file(
+    file_report: dict[str, list[str]] | None,
+    name: str,
+    file_counts: dict[str, int],
+) -> None:
+    if file_counts.get("oversized"):
+        _note_file(file_report, "oversizedFiles", name)
+        return
+    stored = file_counts.get("stored") or 0
+    duplicate = file_counts.get("duplicate") or 0
+    if file_counts.get("skipped") and not stored and not duplicate:
+        _note_file(file_report, "skippedFiles", name)

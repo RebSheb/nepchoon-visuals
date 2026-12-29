@@ -3,7 +3,12 @@ import json
 from pathlib import Path
 
 from audit_graph.aws_query import AwsQueryError, fetch_query, region_from_function_url
-from audit_graph.ingest import MAX_DECOMPRESSED_BYTES, ingest_log_bytes, ingest_path
+from audit_graph.ingest import (
+    MAX_COMPRESSED_BYTES,
+    MAX_DECOMPRESSED_BYTES,
+    ingest_log_bytes,
+    ingest_path,
+)
 from audit_graph.query import resource_history, summary
 from audit_graph.store import SqliteStore
 
@@ -93,6 +98,23 @@ def test_default_sample_walk_skips_import_example():
         store.get_node("arn:aws:ec2:us-east-1:111122223333:volume/vol-0a11d17c0import1")
         is None
     )
+
+
+def test_ingest_path_reports_skipped_and_oversized_files(tmp_path):
+    (tmp_path / "notes.txt").write_text("not a log")
+    digest = tmp_path / "AWSLogs" / ACCOUNT / "CloudTrail-Digest" / "digest.json.gz"
+    digest.parent.mkdir(parents=True)
+    digest.write_bytes(gzip.compress(b'{"digestPublicKeyFingerprint":"abc"}'))
+    huge = tmp_path / "huge.json"
+    huge.write_bytes(b"{" + b"0" * (MAX_COMPRESSED_BYTES + 8))
+    report = {"skippedFiles": [], "oversizedFiles": []}
+    store = SqliteStore(":memory:")
+    counts = ingest_path(store, tmp_path, file_report=report)
+    assert counts["skipped"] >= 2
+    assert counts["oversized"] == 1
+    assert "notes.txt" in report["skippedFiles"]
+    assert any("CloudTrail-Digest" in name for name in report["skippedFiles"])
+    assert "huge.json" in report["oversizedFiles"]
 
 
 def test_gzip_bomb_is_rejected_during_ingest():

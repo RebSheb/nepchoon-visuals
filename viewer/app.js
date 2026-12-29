@@ -161,10 +161,26 @@ async function importLogs() {
     status.textContent = payload.error;
     return;
   }
-  const counts = payload.counts || {};
-  status.textContent = `Imported ${payload.imported}: ${counts.stored || 0} stored, ${counts.duplicate || 0} duplicates, ${counts.skipped || 0} skipped.`;
+  status.textContent = formatImportResult(payload);
   fileInput.value = "";
   await init();
+}
+
+function formatImportResult(payload) {
+  const counts = payload.counts || {};
+  const parts = [
+    `${counts.stored || 0} stored`,
+    `${counts.duplicate || 0} duplicates`,
+    `${counts.skipped || 0} skipped`,
+    `${counts.malformed || 0} malformed`,
+    `${counts.oversized || 0} oversized`,
+  ];
+  let text = `Imported ${payload.imported}: ${parts.join(", ")}.`;
+  const skipped = payload.skippedFiles || [];
+  const oversized = payload.oversizedFiles || [];
+  if (skipped.length) text += ` Skipped files: ${skipped.join(", ")}.`;
+  if (oversized.length) text += ` Oversized files: ${oversized.join(", ")}.`;
+  return text;
 }
 
 function fileToBase64(file) {
