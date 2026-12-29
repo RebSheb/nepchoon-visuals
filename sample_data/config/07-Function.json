@@ -1,0 +1,31 @@
+{
+  "detail-type": "Config Configuration Item Change",
+  "source": "aws.config",
+  "detail": {
+    "configurationItem": {
+      "accountId": "111122223333",
+      "awsRegion": "us-east-1",
+      "resourceType": "AWS::Lambda::Function",
+      "resourceId": "audit-demo-worker",
+      "resourceName": "audit-demo-worker",
+      "ARN": "arn:aws:lambda:us-east-1:111122223333:function:audit-demo-worker",
+      "configurationItemCaptureTime": "2026-12-10T10:15:20.000Z",
+      "configurationItemStatus": "ResourceDiscovered",
+      "configuration": {
+        "functionName": "audit-demo-worker",
+        "runtime": "python3.12"
+      },
+      "relationships": [
+        {
+          "resourceId": "app-runtime-role",
+          "resourceType": "AWS::IAM::Role",
+          "ARN": "arn:aws:iam::111122223333:role/app-runtime-role",
+          "relationshipName": "Is associated with Role"
+        }
+      ],
+      "tags": {
+        "Environment": "synthetic-demo"
+      }
+    }
+  }
+}

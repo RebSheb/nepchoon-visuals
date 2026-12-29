@@ -1,204 +1,292 @@
 from aws_cdk import (
-    Stack,
-    aws_neptune as neptune,
-    aws_ec2 as ec2,
-    aws_s3 as s3,
-    aws_cloudtrail as cloudtrail,
-    aws_lambda as lambda_,
-    aws_lambda_event_sources as lambda_event_sources,
-    aws_iam as iam,
-    aws_s3_notifications as s3n,
-    aws_kms as kms,
-    RemovalPolicy,
-    Duration,
     CfnOutput,
+    Duration,
+    RemovalPolicy,
+    Stack,
+    aws_cloudtrail as cloudtrail,
+    aws_config as config,
+    aws_dynamodb as dynamodb,
     aws_events as events,
     aws_events_targets as targets,
+    aws_iam as iam,
+    aws_lambda as lambda_,
+    aws_lambda_event_sources as lambda_event_sources,
+    aws_logs as logs,
+    aws_s3 as s3,
+    aws_s3_notifications as s3n,
     aws_sqs as sqs,
-    aws_sns as sns,
-    aws_sns_subscriptions as sns_subscriptions,
+    custom_resources as cr,
 )
 from constructs import Construct
+
+# Resource types that answer the audit questions without recording the
+# whole account. Config bills per configuration item.
+CONFIG_RESOURCE_TYPES = [
+    "AWS::EC2::Instance",
+    "AWS::EC2::SecurityGroup",
+    "AWS::EC2::VPC",
+    "AWS::EC2::Subnet",
+    "AWS::EC2::Volume",
+    "AWS::EC2::NetworkInterface",
+    "AWS::S3::Bucket",
+    "AWS::RDS::DBInstance",
+    "AWS::Lambda::Function",
+    "AWS::IAM::Role",
+    "AWS::IAM::User",
+    "AWS::IAM::Policy",
+]
 
 
 class CloudtrailNeptuneAuditStack(Stack):
     def __init__(self, scope: Construct, construct_id: str, **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
-        # Create VPC for Neptune
-        vpc = ec2.Vpc(self, "NeptuneVPC", max_azs=2, nat_gateways=1)
-
-        # Create Neptune Key
-        neptune_key = kms.Key(self, "NeptuneKey", enable_key_rotation=True)
-
-        # Create security group for Neptune
-        neptune_sg = ec2.SecurityGroup(
+        graph_table = dynamodb.Table(
             self,
-            "NeptuneSecurityGroup",
-            vpc=vpc,
-            description="Security group for Neptune database",
+            "AuditGraphTable",
+            partition_key=dynamodb.Attribute(
+                name="pk", type=dynamodb.AttributeType.STRING
+            ),
+            sort_key=dynamodb.Attribute(name="sk", type=dynamodb.AttributeType.STRING),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            encryption=dynamodb.TableEncryption.AWS_MANAGED,
+            point_in_time_recovery=False,
+            removal_policy=RemovalPolicy.DESTROY,
+        )
+        graph_table.add_global_secondary_index(
+            index_name="gsi1",
+            partition_key=dynamodb.Attribute(
+                name="gsi1pk", type=dynamodb.AttributeType.STRING
+            ),
+            sort_key=dynamodb.Attribute(
+                name="gsi1sk", type=dynamodb.AttributeType.STRING
+            ),
+            projection_type=dynamodb.ProjectionType.ALL,
         )
 
-        neptune_sg.add_ingress_rule(
-            peer=ec2.Peer.ipv4(vpc.vpc_cidr_block),
-            connection=ec2.Port.tcp(8182),
-            description="Allow Neptune access from within VPC",
-        )
-
-        # Create Neptune Subnet Group
-        neptune_subnet_group = neptune.CfnDBSubnetGroup(
-            self,
-            "NeptuneSubnetGroup",
-            db_subnet_group_description="Subnet group for Neptune database",
-            subnet_ids=vpc.select_subnets(
-                subnet_type=ec2.SubnetType.PRIVATE_WITH_NAT
-            ).subnet_ids,
-        )
-
-        # Create Neptune Cluster
-        neptune_cluster = neptune.CfnDBCluster(
-            self,
-            "AuditDatabase",
-            db_subnet_group_name=neptune_subnet_group.ref,
-            vpc_security_group_ids=[neptune_sg.security_group_id],
-            engine_version="1.2.0.0",
-            deletion_protection=False,  # For development - change for production
-            kms_key_id=neptune_key.key_id,
-            storage_encrypted=True,
-        )
-
-        # Create Neptune Instance
-        neptune_instance = neptune.CfnDBInstance(
-            self,
-            "NeptuneInstance",
-            db_cluster_identifier=neptune_cluster.ref,
-            db_instance_class="db.t4g.medium",
-        )
-
-        # Create S3 bucket for CloudTrail logs
         cloudtrail_bucket = s3.Bucket(
             self,
             "CloudTrailLogsBucket",
-            removal_policy=RemovalPolicy.DESTROY,  # For development - change for production
-            auto_delete_objects=True,  # For development - change for production
+            removal_policy=RemovalPolicy.DESTROY,
+            auto_delete_objects=True,
             block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            enforce_ssl=True,
+            lifecycle_rules=[
+                s3.LifecycleRule(expiration=Duration.days(90), id="ExpireTrailLogs")
+            ],
         )
 
-        # Create CloudTrail trail
         trail = cloudtrail.Trail(
             self,
             "AuditTrail",
             bucket=cloudtrail_bucket,
             is_multi_region_trail=True,
             include_global_service_events=True,
+            management_events=cloudtrail.ReadWriteType.WRITE_ONLY,
+            send_to_cloud_watch_logs=False,
         )
 
-        # Create Lambda function for processing logs
+        dead_letter_queue = sqs.Queue(
+            self,
+            "AuditDeadLetterQueue",
+            retention_period=Duration.days(14),
+            encryption=sqs.QueueEncryption.SQS_MANAGED,
+            enforce_ssl=True,
+        )
+        ingest_queue = sqs.Queue(
+            self,
+            "AuditQueue",
+            visibility_timeout=Duration.minutes(6),
+            encryption=sqs.QueueEncryption.SQS_MANAGED,
+            retention_period=Duration.days(4),
+            enforce_ssl=True,
+            dead_letter_queue=sqs.DeadLetterQueue(
+                max_receive_count=3, queue=dead_letter_queue
+            ),
+        )
+
+        cloudtrail_bucket.add_event_notification(
+            s3.EventType.OBJECT_CREATED,
+            s3n.SqsDestination(ingest_queue),
+            s3.NotificationKeyFilter(prefix="AWSLogs/", suffix=".json.gz"),
+        )
+
+        lambda_code = lambda_.Code.from_asset(
+            ".",
+            exclude=[
+                ".git",
+                ".github",
+                ".venv",
+                ".demo",
+                "cdk.out",
+                "docs",
+                "sample_data",
+                "tests",
+                "viewer",
+                "*.md",
+                "*.zip",
+            ],
+        )
+
         processor_function = lambda_.Function(
             self,
             "LogProcessorFunction",
-            runtime=lambda_.Runtime.PYTHON_3_11,
-            handler="index.handler",
-            code=lambda_.Code.from_asset("assets/CloudTrailHandler/lambda.zip"),
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            handler="lambdas.cloudtrail_handler.handler",
+            code=lambda_code,
             environment={
-                "NEPTUNE_ENDPOINT": neptune_cluster.attr_endpoint,
-                "NEPTUNE_PORT": "8182",
-                "REGION": self.region,
+                "GRAPH_TABLE": graph_table.table_name,
+                "INCLUDE_READ_ONLY": "false",
             },
-            timeout=Duration.minutes(5),
-            vpc=vpc,
-            security_groups=[neptune_sg],
+            timeout=Duration.minutes(1),
+            memory_size=256,
+            log_retention=logs.RetentionDays.TWO_WEEKS,
         )
-
-        # Grant Neptune access to Lambda
-        processor_function.add_to_role_policy(
-            iam.PolicyStatement(
-                actions=["neptune-db:*"],
-                resources=[
-                    f"arn:aws:neptune-db:{self.region}:{self.account}:{neptune_cluster.ref}/*"
-                ],
-            )
-        )
-
-        processor_function.add_to_role_policy(
-            iam.PolicyStatement(
-                actions=["kms:Decrypt*", "kms:Encrypt*", "kms:GenerateDataKey*"],
-                resources=[neptune_key.key_arn],
-            )
-        )
-
-        sqs_queue = sqs.Queue(
-            self,
-            "AuditQueue",
-            visibility_timeout=Duration.minutes(5),
-            encryption=sqs.QueueEncryption.KMS,
-            encryption_master_key=neptune_key,
-            retention_period=Duration.days(5),
-            enforce_ssl=True,
-        )
-
-        sqs_queue.grant_consume_messages(processor_function)
-
-        # Grant S3 read access to Lambda
+        graph_table.grant_read_write_data(processor_function)
         cloudtrail_bucket.grant_read(processor_function)
-
-        # Add S3 notification to Lambda with prefix and suffix filters
-        cloudtrail_bucket.add_event_notification(
-            s3.EventType.OBJECT_CREATED,
-            # s3n.LambdaDestination(processor_function),  # type: ignore
-            s3n.SqsDestination(sqs_queue),
-        )
-
         processor_function.add_event_source(
-            # events.SqsEventSource(sqs_queue, batch_size=10)
-            lambda_event_sources.SqsEventSource(sqs_queue, batch_size=10)
+            lambda_event_sources.SqsEventSource(
+                ingest_queue,
+                batch_size=5,
+                report_batch_item_failures=True,
+            )
         )
 
-        # Create Config processor Lambda
+        config_bucket = s3.Bucket(
+            self,
+            "ConfigBucket",
+            removal_policy=RemovalPolicy.DESTROY,
+            auto_delete_objects=True,
+            block_public_access=s3.BlockPublicAccess.BLOCK_ALL,
+            encryption=s3.BucketEncryption.S3_MANAGED,
+            enforce_ssl=True,
+            lifecycle_rules=[
+                s3.LifecycleRule(expiration=Duration.days(90), id="ExpireConfigHistory")
+            ],
+        )
+
+        config_role = iam.Role(
+            self,
+            "ConfigRole",
+            assumed_by=iam.ServicePrincipal("config.amazonaws.com"),
+            managed_policies=[
+                iam.ManagedPolicy.from_aws_managed_policy_name("service-role/AWS_ConfigRole")
+            ],
+        )
+        config_bucket.grant_read_write(config_role)
+        config_bucket.add_to_resource_policy(
+            iam.PolicyStatement(
+                sid="AWSConfigBucketPermissionsCheck",
+                principals=[iam.ServicePrincipal("config.amazonaws.com")],
+                actions=["s3:GetBucketAcl", "s3:ListBucket"],
+                resources=[config_bucket.bucket_arn],
+            )
+        )
+        config_bucket.add_to_resource_policy(
+            iam.PolicyStatement(
+                sid="AWSConfigBucketDelivery",
+                principals=[iam.ServicePrincipal("config.amazonaws.com")],
+                actions=["s3:PutObject"],
+                resources=[config_bucket.arn_for_objects("AWSLogs/*")],
+                conditions={
+                    "StringEquals": {"s3:x-amz-acl": "bucket-owner-full-control"}
+                },
+            )
+        )
+
+        recorder = config.CfnConfigurationRecorder(
+            self,
+            "AuditRecorder",
+            role_arn=config_role.role_arn,
+            recording_group=config.CfnConfigurationRecorder.RecordingGroupProperty(
+                all_supported=False,
+                include_global_resource_types=True,
+                resource_types=CONFIG_RESOURCE_TYPES,
+            ),
+        )
+        delivery = config.CfnDeliveryChannel(
+            self,
+            "AuditDeliveryChannel",
+            s3_bucket_name=config_bucket.bucket_name,
+        )
+        delivery.add_dependency(recorder)
+
+        start_recorder = cr.AwsCustomResource(
+            self,
+            "StartConfigRecorder",
+            on_create=cr.AwsSdkCall(
+                service="ConfigService",
+                action="startConfigurationRecorder",
+                parameters={"ConfigurationRecorderName": recorder.ref},
+                physical_resource_id=cr.PhysicalResourceId.of("StartConfigRecorder"),
+            ),
+            on_update=cr.AwsSdkCall(
+                service="ConfigService",
+                action="startConfigurationRecorder",
+                parameters={"ConfigurationRecorderName": recorder.ref},
+                physical_resource_id=cr.PhysicalResourceId.of("StartConfigRecorder"),
+            ),
+            policy=cr.AwsCustomResourcePolicy.from_sdk_calls(
+                resources=cr.AwsCustomResourcePolicy.ANY_RESOURCE
+            ),
+        )
+        start_recorder.node.add_dependency(delivery)
+
         config_processor = lambda_.Function(
             self,
             "ConfigProcessor",
-            runtime=lambda_.Runtime.PYTHON_3_11,
-            handler="config_processor.handler",
-            code=lambda_.Code.from_asset("assets/ConfigProcessor/lambda.zip"),
-            environment={
-                "NEPTUNE_ENDPOINT": neptune_cluster.attr_endpoint,
-                "NEPTUNE_PORT": "8182",
-            },
-            timeout=Duration.minutes(5),
-            vpc=vpc,
-            security_groups=[neptune_sg],
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            handler="lambdas.config_handler.handler",
+            code=lambda_code,
+            environment={"GRAPH_TABLE": graph_table.table_name},
+            timeout=Duration.seconds(30),
+            memory_size=256,
+            log_retention=logs.RetentionDays.TWO_WEEKS,
         )
+        graph_table.grant_read_write_data(config_processor)
 
-        # Grant Neptune access to Config processor Lambda
-        config_processor.add_to_role_policy(
-            iam.PolicyStatement(
-                actions=["neptune-db:*"],
-                resources=[
-                    f"arn:aws:neptune-db:{self.region}:{self.account}:{neptune_cluster.ref}/*"
-                ],
-            )
+        config_dlq = sqs.Queue(
+            self,
+            "ConfigDeadLetterQueue",
+            retention_period=Duration.days(14),
+            encryption=sqs.QueueEncryption.SQS_MANAGED,
+            enforce_ssl=True,
         )
-
-        # Create EventBridge rule for Config changes
-        config_rule = events.Rule(
+        events.Rule(
             self,
             "ConfigChangeRule",
-            description="Capture all AWS Config configuration changes",
+            description="Capture scoped AWS Config configuration changes",
             event_pattern=events.EventPattern(
                 source=["aws.config"],
                 detail_type=["Config Configuration Item Change"],
             ),
-        )
-
-        # Add Lambda as target for the EventBridge rule
-        config_rule.add_target(
+        ).add_target(
             targets.LambdaFunction(
                 config_processor,
-                retry_attempts=2,  # Retry failed invocations
-                max_event_age=Duration.hours(24),  # Process events up to 24 hours old
+                retry_attempts=2,
+                max_event_age=Duration.hours(6),
+                dead_letter_queue=config_dlq,
             )
         )
 
-        # Output the Neptune endpoint
-        CfnOutput(self, "NeptuneClusterEndpoint", value=neptune_cluster.attr_endpoint)
+        query_function = lambda_.Function(
+            self,
+            "QueryFunction",
+            runtime=lambda_.Runtime.PYTHON_3_12,
+            handler="lambdas.query_handler.handler",
+            code=lambda_code,
+            environment={"GRAPH_TABLE": graph_table.table_name},
+            timeout=Duration.seconds(15),
+            memory_size=256,
+            log_retention=logs.RetentionDays.TWO_WEEKS,
+        )
+        graph_table.grant_read_data(query_function)
+        query_url = query_function.add_function_url(
+            auth_type=lambda_.FunctionUrlAuthType.AWS_IAM
+        )
+
+        CfnOutput(self, "GraphTableName", value=graph_table.table_name)
+        CfnOutput(self, "CloudTrailBucketName", value=cloudtrail_bucket.bucket_name)
+        CfnOutput(self, "QueryFunctionUrl", value=query_url.url)
+        CfnOutput(self, "TrailArn", value=trail.trail_arn)

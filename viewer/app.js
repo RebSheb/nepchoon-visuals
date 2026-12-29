@@ -1,0 +1,362 @@
+const state = {
+  question: "overview",
+  principals: [],
+  resources: [],
+};
+
+const els = {
+  summary: document.getElementById("summary"),
+  principal: document.getElementById("principal"),
+  resource: document.getElementById("resource"),
+  start: document.getElementById("start"),
+  end: document.getElementById("end"),
+  graph: document.getElementById("graph"),
+  details: document.getElementById("details"),
+  graphTitle: document.getElementById("graph-title"),
+  graphNote: document.getElementById("graph-note"),
+  detailTitle: document.getElementById("detail-title"),
+  detailNote: document.getElementById("detail-note"),
+};
+
+document.querySelectorAll(".question").forEach((button) => {
+  button.addEventListener("click", () => {
+    state.question = button.dataset.question;
+    document.querySelectorAll(".question").forEach((item) => item.classList.remove("active"));
+    button.classList.add("active");
+    refresh();
+  });
+});
+document.getElementById("apply").addEventListener("click", refresh);
+els.principal.addEventListener("change", () => {
+  if (state.question === "principal") refresh();
+});
+els.resource.addEventListener("change", () => {
+  if (state.question === "resource") refresh();
+});
+
+init();
+
+async function init() {
+  const [summary, principals, resources] = await Promise.all([
+    getJson("/api/summary"),
+    getJson("/api/principals"),
+    getJson("/api/resources"),
+  ]);
+  renderSummary(summary);
+  state.principals = principals.principals || [];
+  state.resources = resources.resources || [];
+  fillSelect(els.principal, state.principals, "Choose a principal");
+  fillSelect(els.resource, state.resources, "Choose a resource");
+  if (summary.timeRange?.start) els.start.value = toLocalInput(summary.timeRange.start);
+  if (summary.timeRange?.end) els.end.value = toLocalInput(summary.timeRange.end);
+  const preferredPrincipal = state.principals.find((item) => item.label === "bob") || state.principals[0];
+  const preferredResource = state.resources.find((item) => (item.props.resourceId || "") === "sg-0a11d17c0web001") || state.resources[0];
+  if (preferredPrincipal) els.principal.value = preferredPrincipal.id;
+  if (preferredResource) els.resource.value = preferredResource.id;
+  document.querySelector('.question[data-question="overview"]').classList.add("active");
+  refresh();
+}
+
+async function refresh() {
+  const range = currentRange();
+  if (state.question === "overview") {
+    const graph = await getJson(`/api/overview?${range}`);
+    els.graphTitle.textContent = "Overview";
+    els.graphNote.textContent = "Each line is a principal changing a resource. Counts hide the individual API calls so the picture stays readable.";
+    els.detailTitle.textContent = "Recent changes";
+    els.detailNote.textContent = "Open a principal or resource question for the underlying actions.";
+    renderGraph(graph);
+    const sensitive = await getJson(`/api/questions/sensitive?${range}`);
+    renderActions(sensitive.actions || [], "No security-sensitive changes in this range.");
+    return;
+  }
+  if (state.question === "principal") {
+    const data = await getJson(`/api/questions/principal-activity?principal=${encodeURIComponent(els.principal.value)}&${range}`);
+    els.graphTitle.textContent = data.principal ? `Activity by ${data.principal.label}` : "Principal activity";
+    els.graphNote.textContent = "The principal is on the left, actions in the middle, and affected resources on the right.";
+    els.detailTitle.textContent = "Everything this principal did";
+    els.detailNote.textContent = "Failed calls stay visible and are marked.";
+    renderGraph(data.graph);
+    renderActions(data.actions || [], "This principal has no recorded actions in the selected range.");
+    return;
+  }
+  if (state.question === "resource") {
+    const data = await getJson(`/api/questions/resource-touch?resource=${encodeURIComponent(els.resource.value)}&${range}`);
+    els.graphTitle.textContent = data.resource ? `Connections for ${data.resource.label}` : "Resource activity";
+    els.graphNote.textContent = "Who acted on the resource, plus the resources Config says it is connected to.";
+    els.detailTitle.textContent = "Who touched this resource";
+    els.detailNote.textContent = "History below comes from AWS Config snapshots.";
+    renderGraph(data.graph);
+    renderResourceDetails(data);
+    return;
+  }
+  const data = await getJson(`/api/questions/sensitive?${range}`);
+  els.graphTitle.textContent = "Security-sensitive changes";
+    els.graphNote.textContent = "Principals are linked to the security-sensitive resources they changed. The list has the individual calls.";
+  els.detailTitle.textContent = "Security group, IAM, and bucket changes";
+  els.detailNote.textContent = "Includes failed attempts as well as successful changes.";
+  renderGraph(data.graph);
+  renderActions(data.actions || [], "No security-sensitive changes in this range.");
+}
+
+function renderSummary(summary) {
+  const items = [
+    ["Principals", summary.principals],
+    ["Resources", summary.resources],
+    ["Actions", summary.actions],
+    ["Failed", summary.failedActions],
+    ["Sensitive", summary.sensitiveActions],
+  ];
+  els.summary.innerHTML = items.map(([label, value]) => (
+    `<div class="stat"><b>${value ?? 0}</b><span>${label}</span></div>`
+  )).join("");
+}
+
+function renderGraph(graph) {
+  const nodes = graph.nodes || [];
+  const edges = graph.edges || [];
+  if (!nodes.length) {
+    els.graph.innerHTML = `<p class="muted" style="padding:24px">No graph data for this selection.</p>`;
+    return;
+  }
+  const columns = columnize(nodes, graph.mode, edges);
+  const width = Math.max(720, columns.length * 250 + 40);
+  const height = 640;
+  const positions = {};
+  columns.forEach((column, columnIndex) => {
+    const x = ((columnIndex + 1) * width) / (columns.length + 1);
+    column.nodes.forEach((node, index) => {
+      const y = ((index + 1) * height) / (column.nodes.length + 1);
+      positions[node.id] = { x, y, node };
+    });
+  });
+
+  const edgeSvg = edges.map((edge) => {
+    const from = positions[edge.src];
+    const to = positions[edge.dst];
+    if (!from || !to) return "";
+    const midX = (from.x + to.x) / 2;
+    const midY = (from.y + to.y) / 2 - 10;
+    const structural = edge.rel === "PERFORMED" || edge.rel === "ACTED_ON";
+    const label = graph.mode === "overview" || structural
+      ? (edge.count > 1 ? `×${edge.count}` : "")
+      : edge.rel.replaceAll("_", " ").toLowerCase();
+    return `
+      <line x1="${from.x}" y1="${from.y}" x2="${to.x}" y2="${to.y}" stroke="#5d7382" stroke-width="1.4" />
+      <text class="edge-label" x="${midX}" y="${midY}" text-anchor="middle">${escapeHtml(label)}</text>
+    `;
+  }).join("");
+
+  const columnSvg = columns.map((column, columnIndex) => {
+    const x = ((columnIndex + 1) * width) / (columns.length + 1);
+    return `<text class="column-label" x="${x}" y="22" text-anchor="middle">${column.title}</text>`;
+  }).join("");
+
+  const nodeSvg = Object.values(positions).map(({ x, y, node }) => {
+    const color = nodeColor(node);
+    const stroke = node.focus ? "#ffffff" : color;
+    return `
+      <g class="node-card" data-id="${escapeHtml(node.id)}" data-kind="${node.kind}">
+        <rect x="${x - 86}" y="${y - 22}" width="172" height="44" rx="10" fill="#132028" stroke="${stroke}" stroke-width="${node.focus ? 2.4 : 1.4}" />
+        <circle cx="${x - 70}" cy="${y}" r="6" fill="${color}" />
+        <text x="${x - 58}" y="${y - 2}" fill="#e7eef3" font-size="12">${escapeHtml(shortLabel(node.label, 20))}</text>
+        <text x="${x - 58}" y="${y + 13}" fill="#9aadb8" font-size="10">${escapeHtml(shortLabel(node.subtitle || node.kind, 22))}</text>
+      </g>
+    `;
+  }).join("");
+
+  els.graph.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img">${columnSvg}${edgeSvg}${nodeSvg}</svg>`;
+  els.graph.querySelectorAll(".node-card").forEach((node) => {
+    node.addEventListener("click", () => focusNode(node.dataset.id, node.dataset.kind));
+  });
+}
+
+function columnize(nodes, mode, edges) {
+  const principals = nodes.filter((node) => node.kind === "Principal")
+    .sort((a, b) => a.label.localeCompare(b.label));
+  const actions = orderActions(nodes.filter((node) => node.kind === "Action"), principals, edges || []);
+  const resources = orderResources(
+    nodes.filter((node) => node.kind === "Resource"),
+    actions,
+    principals,
+    edges || [],
+    mode,
+  );
+  if (mode === "overview" || !actions.length) {
+    return [
+      { title: "PRINCIPALS", nodes: principals },
+      { title: "RESOURCES", nodes: resources },
+    ].filter((column) => column.nodes.length);
+  }
+  const focus = resources.find((node) => node.focus);
+  const related = focus ? resources.filter((node) => node.id !== focus.id) : resources;
+  const columns = [
+    { title: "PRINCIPALS", nodes: principals },
+    { title: "ACTIONS", nodes: actions },
+  ];
+  if (focus) {
+    columns.push({ title: "RESOURCE", nodes: [focus] });
+    if (related.length) columns.push({ title: "CONNECTED", nodes: related });
+  } else {
+    columns.push({ title: "RESOURCES", nodes: resources });
+  }
+  return columns.filter((column) => column.nodes.length);
+}
+
+function orderResources(resources, actions, principals, edges, mode) {
+  const focus = resources.filter((node) => node.focus);
+  const rest = resources.filter((node) => !node.focus);
+  if (mode === "overview" || !actions.length) {
+    const principalRank = Object.fromEntries(principals.map((node, index) => [node.id, index]));
+    const rank = {};
+    edges.forEach((edge) => {
+      const current = rank[edge.dst];
+      const next = principalRank[edge.src] ?? 99;
+      if (current === undefined || next < current) rank[edge.dst] = next;
+    });
+    return rest.sort((a, b) => (rank[a.id] ?? 99) - (rank[b.id] ?? 99) || a.label.localeCompare(b.label));
+  }
+  const actionRank = Object.fromEntries(actions.map((node, index) => [node.id, index]));
+  const rank = {};
+  edges.forEach((edge) => {
+    if (edge.rel !== "ACTED_ON") return;
+    const current = rank[edge.dst];
+    const next = actionRank[edge.src] ?? 99;
+    if (current === undefined || next < current) rank[edge.dst] = next;
+  });
+  rest.sort((a, b) => (rank[a.id] ?? 99) - (rank[b.id] ?? 99) || a.label.localeCompare(b.label));
+  return focus.concat(rest);
+}
+
+function orderActions(actions, principals, edges) {
+  const principalOf = {};
+  edges.forEach((edge) => {
+    if (edge.rel === "PERFORMED") principalOf[edge.dst] = edge.src;
+  });
+  const rank = Object.fromEntries(principals.map((node, index) => [node.id, index]));
+  return actions.slice().sort((a, b) => {
+    const rankDiff = (rank[principalOf[a.id]] ?? 99) - (rank[principalOf[b.id]] ?? 99);
+    if (rankDiff) return rankDiff;
+    return String(a.subtitle || "").localeCompare(String(b.subtitle || ""));
+  });
+}
+
+function renderActions(actions, emptyText) {
+  if (!actions.length) {
+    els.details.innerHTML = `<p class="muted">${emptyText}</p>`;
+    return;
+  }
+  els.details.innerHTML = `<div class="activity">${actions.map(actionCard).join("")}</div>`;
+}
+
+function renderResourceDetails(data) {
+  const actions = data.actions || [];
+  const history = data.history || [];
+  const actionHtml = actions.length
+    ? `<div class="activity">${actions.map(actionCard).join("")}</div>`
+    : `<p class="muted">Nobody touched this resource in the selected range.</p>`;
+  const historyHtml = history.length
+    ? `<div class="history"><h2>Config history</h2>${history.map((item) => `
+        <div class="card">
+          <h3>${escapeHtml(item.capturedAt)}</h3>
+          <div class="meta">${escapeHtml(item.status)}</div>
+          <div class="meta">${escapeHtml(summarizeSnapshot(item.snapshot))}</div>
+        </div>`).join("")}</div>`
+    : `<div class="history"><p class="muted">No Config history recorded for this resource.</p></div>`;
+  els.details.innerHTML = actionHtml + historyHtml;
+}
+
+function actionCard(action) {
+  const resources = (action.resources || []).map((item) => item.label).join(", ") || "No resource extracted";
+  const klass = action.outcome === "failed" ? "failed" : (action.sensitive ? "sensitive" : "");
+  return `
+    <article class="card ${klass}">
+      <h3>${escapeHtml(action.eventName)}</h3>
+      <div class="meta">${escapeHtml(action.eventTime)} · ${escapeHtml(action.principal?.label || "unknown")}</div>
+      <div>
+        <span class="pill">${escapeHtml(action.outcome || "")}</span>
+        ${action.sensitive ? '<span class="pill">sensitive</span>' : ""}
+        ${action.errorCode ? `<span class="pill">${escapeHtml(action.errorCode)}</span>` : ""}
+      </div>
+      <div class="meta">Resources: ${escapeHtml(resources)}</div>
+    </article>
+  `;
+}
+
+function focusNode(id, kind) {
+  if (kind === "Principal") {
+    els.principal.value = id;
+    state.question = "principal";
+  } else if (kind === "Resource") {
+    els.resource.value = id;
+    state.question = "resource";
+  } else {
+    return;
+  }
+  document.querySelectorAll(".question").forEach((item) => {
+    item.classList.toggle("active", item.dataset.question === state.question);
+  });
+  refresh();
+}
+
+function fillSelect(select, items, placeholder) {
+  select.innerHTML = `<option value="">${placeholder}</option>` + items.map((item) => (
+    `<option value="${escapeHtml(item.id)}">${escapeHtml(item.label)} · ${escapeHtml(item.props.resourceType || item.props.type || item.kind)}</option>`
+  )).join("");
+}
+
+function currentRange() {
+  const params = new URLSearchParams();
+  if (els.start.value) params.set("start", fromLocalInput(els.start.value));
+  if (els.end.value) params.set("end", fromLocalInput(els.end.value, true));
+  return params.toString();
+}
+
+function nodeColor(node) {
+  if (node.outcome === "failed") return "#e07a7a";
+  if (node.sensitive) return "#f0a36a";
+  if (node.kind === "Principal") return "#6cb6ff";
+  if (node.kind === "Action") return "#f0c36a";
+  return "#7dcea0";
+}
+
+function shortLabel(value, limit = 18) {
+  const text = String(value || "");
+  return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+}
+
+function summarizeSnapshot(snapshot) {
+  if (!snapshot) return "";
+  const config = snapshot.configuration || {};
+  if (config.ipPermissions) {
+    return config.ipPermissions.map((rule) => {
+      const ports = rule.fromPort === rule.toPort ? `port ${rule.fromPort}` : `ports ${rule.fromPort}-${rule.toPort}`;
+      const sources = (rule.ipRanges || []).join(", ");
+      return `${ports} from ${sources || "unspecified"}`;
+    }).join("; ");
+  }
+  if (config.state) return `State: ${JSON.stringify(config.state)}`;
+  return snapshot.name || snapshot.resourceType || "";
+}
+
+function toLocalInput(iso) {
+  return iso ? iso.replace("Z", "").slice(0, 16) : "";
+}
+
+function fromLocalInput(value, endOfMinute = false) {
+  if (!value) return "";
+  return endOfMinute ? `${value}:59Z` : `${value}:00Z`;
+}
+
+async function getJson(url) {
+  const response = await fetch(url);
+  return response.json();
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}

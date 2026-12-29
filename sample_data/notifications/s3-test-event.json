@@ -1,0 +1,6 @@
+{
+  "Service": "Amazon S3",
+  "Event": "s3:TestEvent",
+  "Time": "2026-12-12T16:00:00.000Z",
+  "Bucket": "synthetic-audit-logs"
+}

@@ -1,0 +1,23 @@
+{
+  "detail-type": "Config Configuration Item Change",
+  "source": "aws.config",
+  "detail": {
+    "configurationItem": {
+      "accountId": "111122223333",
+      "awsRegion": "global",
+      "resourceType": "AWS::IAM::Role",
+      "resourceId": "app-runtime-role",
+      "resourceName": "app-runtime-role",
+      "ARN": "arn:aws:iam::111122223333:role/app-runtime-role",
+      "configurationItemCaptureTime": "2026-12-10T09:30:20.000Z",
+      "configurationItemStatus": "ResourceDiscovered",
+      "configuration": {
+        "roleName": "app-runtime-role"
+      },
+      "relationships": [],
+      "tags": {
+        "Environment": "synthetic-demo"
+      }
+    }
+  }
+}

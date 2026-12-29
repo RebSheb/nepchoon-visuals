@@ -1,0 +1,24 @@
+{
+  "detail-type": "Config Configuration Item Change",
+  "source": "aws.config",
+  "detail": {
+    "configurationItem": {
+      "accountId": "111122223333",
+      "awsRegion": "us-east-1",
+      "resourceType": "AWS::EC2::VPC",
+      "resourceId": "vpc-0a11d17c0demo001",
+      "resourceName": "vpc-0a11d17c0demo001",
+      "ARN": "arn:aws:ec2:us-east-1:111122223333:vpc/vpc-0a11d17c0demo001",
+      "configurationItemCaptureTime": "2026-12-10T09:00:30.000Z",
+      "configurationItemStatus": "ResourceDiscovered",
+      "configuration": {
+        "cidrBlock": "10.20.0.0/16",
+        "state": "available"
+      },
+      "relationships": [],
+      "tags": {
+        "Environment": "synthetic-demo"
+      }
+    }
+  }
+}

@@ -1,51 +1,150 @@
-
 # Neptune Audit Visualizer
 
-This is a test project to be able to visualize AWS CloudTrail API Calls and relationships between AWS resources using AWS Config. 
+This proof of concept builds an AWS audit graph that answers: who changed
+what, and what else is connected to it.
 
-This can actively ingest CloudTrail data from S3 into Neptune and successfully display actions taken against a resource and by whom, including a history of resource change if it is tracked in Config.
+CloudTrail management events become action nodes. Each action is linked to
+the principal that performed it and to the resources it touched. AWS Config
+adds resource relationships and a history of configuration snapshots. A
+local viewer lets you pick a principal or a resource and filter by time.
 
-To deploy this, follow the steps below.
+The project name still says Neptune because that was the original store.
+This milestone stores the graph in DynamoDB on AWS, and in SQLite for the
+local demo. The query patterns here are neighbourhood lookups, not deep
+graph analytics, and DynamoDB removes the always-on database and NAT
+gateway costs. A later milestone can export the same graph to Neptune if
+you need multi-hop traversals.
 
-```
-$ python3 -m venv .venv
-```
+## Local demo
 
-After the init process completes and the virtualenv is created, you can use the following
-step to activate your virtualenv.
+The demo uses only synthetic sample data. It does not need an AWS account.
 
-```
-$ source .venv/bin/activate
-```
-
-If you are a Windows platform, you would activate the virtualenv like this:
-
-```
-% .venv\Scripts\activate.bat
-```
-
-Once the virtualenv is activated, you can install the required dependencies.
-
-```
-$ pip install -r requirements.txt
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt -r requirements-dev.txt
+python3 scripts/generate_sample_data.py
+python3 demo.py
 ```
 
-At this point you can now synthesize the CloudFormation template for this code.
+Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/). The demo loads the
+sample CloudTrail and Config files, replays them to confirm duplicates are
+ignored, and serves the viewer.
 
+Useful views:
+
+- Overview of principals and the resources they changed
+- Everything a principal did
+- Who touched a resource, plus Config history
+- Recent changes to security groups, IAM, and S3 buckets
+
+![Overview of the synthetic audit graph](docs/images/overview.png)
+
+![Everything bob did in the sample account](docs/images/principal-activity.png)
+
+![Who touched the web security group](docs/images/resource-touch.png)
+
+![Security-sensitive changes in the sample account](docs/images/sensitive-changes.png)
+
+Sample data lives in `sample_data/`. Account `111122223333` and the
+resource IDs are invented.
+
+## What the graph stores
+
+- **Principal**: IAM user, root, AWS service, or an assumed role. Role
+  sessions collapse to one principal per role.
+- **Action**: one CloudTrail `eventID`. Replaying the same event does not
+  create a second action.
+- **Resource**: a canonical ARN shared by the CloudTrail and Config paths.
+- **History**: each Config snapshot is kept so you can see how a resource
+  changed.
+
+Read-only calls such as `DescribeInstances` are skipped by default. Failed
+calls are kept, marked as failed, and linked to the resources named in the
+request. S3 test events, digest files, and malformed records are ignored.
+
+## Tests
+
+```bash
+pip install -r requirements.txt -r requirements-dev.txt
+python3 -m pytest
 ```
-$ cdk synth
+
+## Deploy
+
+Do not deploy unless you intend to create AWS resources and pay for them.
+This repository's milestone work was validated locally only.
+
+```bash
+pip install -r requirements.txt
+npm install -g aws-cdk
+cdk synth
+cdk deploy
 ```
 
-To add additional dependencies, for example other CDK libraries, just add
-them to your `setup.py` file and rerun the `pip install -r requirements.txt`
-command.
+The stack creates:
 
-## Useful commands
+- A multi-region CloudTrail trail that records write management events
+- An S3 bucket, SQS queue, and dead-letter queue for log delivery
+- A DynamoDB table for the graph
+- Lambdas for CloudTrail ingest, Config ingest, and IAM-authenticated queries
+- A scoped AWS Config recorder for EC2, VPC, security groups, S3, RDS,
+  Lambda, and IAM
 
- * `cdk ls`          list all stacks in the app
- * `cdk synth`       emits the synthesized CloudFormation template
- * `cdk deploy`      deploy this stack to your default AWS account/region
- * `cdk diff`        compare deployed stack with current state
- * `cdk docs`        open CDK documentation
+The query function URL requires AWS IAM authentication. The interactive
+viewer in this milestone is the local demo.
 
-Enjoy!
+## Teardown
+
+```bash
+cdk destroy
+```
+
+Confirm the CloudTrail bucket, Config bucket, DynamoDB table, and Config
+recorder are gone. The Config service-linked role can remain in the
+account after the stack is deleted.
+
+## Cost
+
+Figures are rough us-east-1 list prices for one month of 730 hours. They
+exclude free-tier credits, tax, and data transfer.
+
+### Previous stack
+
+Assumptions: the committed design, left running, with no Config recorder
+(the old stack never created one).
+
+| Item | Monthly |
+| --- | --- |
+| Neptune `db.t4g.medium` at $0.093/hour | $67.89 |
+| NAT gateway at $0.045/hour | $32.85 |
+| Customer-managed KMS key | $1.00 |
+| Neptune storage, about 1 GB | $0.10 |
+| Lambda, SQS, S3, CloudTrail management events | under $2 |
+| CloudWatch Logs, higher because full events were logged | $1 to $5 |
+
+Idle cost was about **$105 per month**, before any Config recording.
+
+### This stack
+
+Assumptions: DynamoDB on-demand, Lambdas outside a VPC, write-only
+management events, 14-day log retention, Config recording only the listed
+resource types, and no Config rules. Example Config volume: about 2,000
+configuration items, or $6.
+
+| Item | Monthly |
+| --- | --- |
+| DynamoDB requests and storage for a small account | under $1 |
+| Lambda, SQS, S3, function URL | under $2 |
+| CloudTrail management events on the first trail | $0 |
+| CloudWatch Logs without payload dumps | under $1 |
+| Scoped AWS Config recording | about $6 |
+
+Expected cost is about **$8 to $12 per month**, mostly Config. If Config
+records far more changes, that line grows at $0.003 per configuration
+item. CloudTrail data events are not enabled; they would add a separate
+per-event charge.
+
+The trade-off is query power. DynamoDB is enough for "who did this",
+"who touched this resource", and "what is connected to it". It is not a
+replacement for Neptune if you later need open-ended graph traversals.
