@@ -81,7 +81,9 @@ so the graph stays readable. Each hop looks up the edges of the nodes
 already found. It does not scan the whole table.
 
 For `web-sg`, the instance and the database depend on that security
-group, and the VPC is reachable from it.
+group, and the VPC is reachable from it. The graph places the selection
+in a Focus column and each hop in its own column. Relationship labels
+sit in the gutters between those columns.
 
 ### Use it
 

@@ -77,11 +77,11 @@ h2 { font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; color: 
     linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px) 0 0 / 48px 48px,
     var(--panel-2);
   border-radius: 12px;
-  overflow: hidden;
+  overflow: auto;
 }
-.graph svg { width: 100%; height: 640px; display: block; }
+.graph svg { display: block; width: 100%; height: auto; }
 .node-card { cursor: pointer; }
-.edge-label { fill: #c5d4dc; font-size: 10px; }
+.edge-label { fill: #d5e2ea; font-size: 10px; paint-order: stroke; stroke: #1f2a33; stroke-width: 3px; }
 .column-label { fill: #8aa0ad; font-size: 11px; letter-spacing: 0.08em; }
 
 .activity { display: flex; flex-direction: column; gap: 10px; max-height: 720px; overflow: auto; }
@@ -130,5 +130,5 @@ h2 { font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; color: 
 .diff select { width: 100%; margin: 4px 0 8px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
 @media (max-width: 1100px) {
   .layout { grid-template-columns: 1fr; }
-  .graph, .graph svg { min-height: 480px; height: 480px; }
+  .graph, .graph svg { min-height: 480px; }
 }
