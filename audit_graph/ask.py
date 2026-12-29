@@ -912,6 +912,11 @@ def _citation_node(
             props.get("arn"),
             props.get("name"),
         ),
+        "strongTerms": _citation_terms(
+            item.get("label"),
+            props.get("resourceId"),
+            props.get("name"),
+        ),
     }
 
 
@@ -935,6 +940,11 @@ def _citations_from_actions(
                     action.get("sourceIPAddress"),
                     action.get("eventId"),
                     *[item.get("label") for item in action.get("resources") or []],
+                ),
+                "strongTerms": _citation_terms(
+                    action.get("eventName"),
+                    *[item.get("label") for item in action.get("resources") or []],
+                    min_piece=5,
                 ),
             }
         )
@@ -965,6 +975,14 @@ def _citations_from_findings(findings: list[dict[str, Any]]) -> list[dict[str, A
                         for item in resources
                     ],
                 ),
+                "strongTerms": _citation_terms(
+                    finding.get("eventName"),
+                    *[
+                        item.get("label") if isinstance(item, dict) else item
+                        for item in resources
+                    ],
+                    min_piece=5,
+                ),
             }
         )
     return citations
@@ -981,6 +999,7 @@ def _citations_from_history(payload: dict[str, Any], resource_id: str) -> list[d
                 "time": item.get("capturedAt") or "",
                 "view": {"question": "resource", "resource": resource_id},
                 "terms": _citation_terms(item.get("capturedAt"), resource_id, "snapshot"),
+                "strongTerms": _citation_terms(item.get("capturedAt"), "snapshot"),
             }
         )
     return citations
@@ -1004,6 +1023,11 @@ def _citations_from_timeline(
                     item.get("time"),
                     *(item.get("resources") or []),
                 ),
+                "strongTerms": _citation_terms(
+                    item.get("label"),
+                    *(item.get("resources") or []),
+                    min_piece=5,
+                ),
             }
         )
     return citations
@@ -1021,7 +1045,7 @@ def _extend_citations(target: list[dict[str, Any]], extra: list[dict[str, Any]])
             return
 
 
-def _citation_terms(*values: Any) -> list[str]:
+def _citation_terms(*values: Any, min_piece: int = 3) -> list[str]:
     terms: list[str] = []
     seen = set()
     for value in values:
@@ -1030,6 +1054,8 @@ def _citation_terms(*values: Any) -> list[str]:
             continue
         for piece in [text, *re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d[\d.:-]*", text)]:
             lowered = piece.lower()
+            if piece != text and len(piece) < min_piece:
+                continue
             if len(piece) < 3 or lowered in seen or lowered in CITATION_STOPWORDS:
                 continue
             seen.add(lowered)
@@ -1047,6 +1073,15 @@ def _citation_score(answer: str, citation: dict[str, Any]) -> int:
     return score
 
 
+def _strong_citation_match(answer: str, citation: dict[str, Any]) -> bool:
+    haystack = answer.lower()
+    return any(
+        str(term).lower() in haystack
+        for term in citation.get("strongTerms") or []
+        if str(term).strip()
+    )
+
+
 def _select_citations(answer: str, citations: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ranked = []
     for citation in citations:
@@ -1054,11 +1089,12 @@ def _select_citations(answer: str, citations: list[dict[str, Any]]) -> list[dict
         if score:
             ranked.append((score, citation))
     ranked.sort(key=lambda item: item[0], reverse=True)
-    strong = [item for item in ranked if item[0] >= 2]
+    strong = [item for item in ranked if _strong_citation_match(answer, item[1])]
     chosen = strong or ranked
     selected = []
     for _score, citation in chosen[:MAX_CITATIONS]:
         public = dict(citation)
         public.pop("terms", None)
+        public.pop("strongTerms", None)
         selected.append(public)
     return selected

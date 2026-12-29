@@ -203,7 +203,8 @@ def test_citations_prefer_records_named_in_the_answer():
             "kind": "finding",
             "id": "delete",
             "label": "DeleteVolume by bob",
-            "terms": ["DeleteVolume", "Delete", "Volume", "bob"],
+            "terms": ["DeleteVolume", "Delete", "Volume", "bob", "198.51.100.77"],
+            "strongTerms": ["DeleteVolume", "Volume"],
             "view": {"question": "unusual"},
         },
         {
@@ -211,6 +212,7 @@ def test_citations_prefer_records_named_in_the_answer():
             "id": "stop",
             "label": "StopLogging by bob",
             "terms": ["StopLogging", "Stop", "Logging", "bob", "CloudTrail"],
+            "strongTerms": ["StopLogging", "Logging"],
             "view": {"question": "unusual"},
         },
     ]
