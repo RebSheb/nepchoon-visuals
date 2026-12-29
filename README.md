@@ -42,6 +42,7 @@ Useful views:
 - See what depends on a principal or resource, within a hop limit
 - Flag unusual activity and explain why each event was flagged
 - Export the current view as a shareable incident report
+- Ask a plain-English question when a local model is configured
 
 ![Overview of the synthetic audit graph](docs/images/overview.png)
 
@@ -68,6 +69,9 @@ resource IDs are invented. Feature write-ups and screenshots are in
   IPs, deletion bursts, and high-risk changes, with a reason for each.
 - [Incident export](docs/features.md#incident-export): download the current
   view as a shareable report of principals, actions, resources, and timeline.
+- [Plain-English questions](docs/features.md#plain-english-questions): ask a
+  local OpenAI-compatible model about the graph. The model can only call
+  read-only lookups, and the answer cites the records it used.
 
 ## What the graph stores
 
@@ -115,6 +119,8 @@ The query function URL requires AWS IAM authentication and accepts GET
 only. Callers need `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction`.
 The local viewer can call that URL with your AWS credentials; see
 [Import real logs](docs/features.md#import-real-logs).
+Oversized CloudTrail objects fail ingest so SQS can retry them and move
+them to the dead-letter queue.
 
 ## Teardown
 
