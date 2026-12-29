@@ -8,6 +8,8 @@ import threading
 from pathlib import Path
 from typing import Any, Iterable
 
+from audit_graph.timeutil import time_sort_key
+
 
 class GraphStore:
     """Minimal graph interface. Implementations must be idempotent on ids."""
@@ -222,11 +224,10 @@ class SqliteStore(GraphStore):
             """
             SELECT * FROM versions
             WHERE resource_id = ?
-            ORDER BY captured_at
             """,
             (resource_id,),
         ).fetchall()
-        return [
+        versions = [
             {
                 "id": row["id"],
                 "resourceId": row["resource_id"],
@@ -236,6 +237,8 @@ class SqliteStore(GraphStore):
             }
             for row in rows
         ]
+        versions.sort(key=lambda item: time_sort_key(item["capturedAt"]))
+        return versions
 
     def mark_processed(self, event_id: str) -> bool:
         try:
@@ -365,7 +368,7 @@ class DynamoStore(GraphStore):
             }
             for item in items
         ]
-        versions.sort(key=lambda item: item["capturedAt"])
+        versions.sort(key=lambda item: time_sort_key(item["capturedAt"]))
         return versions
 
     def mark_processed(self, event_id: str) -> bool:

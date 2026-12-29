@@ -320,6 +320,10 @@ function renderSummary(summary) {
   )).join("");
 }
 
+const NODE_W = 176;
+const NODE_H = 48;
+const IMPACT_GUTTER = 156;
+
 function renderGraph(graph) {
   const nodes = graph.nodes || [];
   const edges = graph.edges || [];
@@ -328,36 +332,20 @@ function renderGraph(graph) {
     return;
   }
   const columns = columnize(nodes, graph.mode, edges);
-  const width = Math.max(720, columns.length * 250 + 40);
-  const height = 640;
-  const positions = {};
-  columns.forEach((column, columnIndex) => {
-    const x = ((columnIndex + 1) * width) / (columns.length + 1);
-    column.nodes.forEach((node, index) => {
-      const y = ((index + 1) * height) / (column.nodes.length + 1);
-      positions[node.id] = { x, y, node };
-    });
-  });
+  const impact = graph.mode === "impact";
+  const layout = impact
+    ? impactLayout(columns, Math.max(els.graph.clientWidth - 8, 640))
+    : defaultLayout(columns);
+  const positions = layout.positions;
+  const nodeW = layout.nodeW || NODE_W;
 
-  const edgeSvg = edges.map((edge) => {
-    const from = positions[edge.src];
-    const to = positions[edge.dst];
-    if (!from || !to) return "";
-    const midX = (from.x + to.x) / 2;
-    const midY = (from.y + to.y) / 2 - 10;
-    const structural = edge.rel === "PERFORMED" || edge.rel === "ACTED_ON";
-    const label = graph.mode === "overview" || structural
-      ? (edge.count > 1 ? `×${edge.count}` : "")
-      : edge.rel.replaceAll("_", " ").toLowerCase();
-    return `
-      <line x1="${from.x}" y1="${from.y}" x2="${to.x}" y2="${to.y}" stroke="#5d7382" stroke-width="1.4" />
-      <text class="edge-label" x="${midX}" y="${midY}" text-anchor="middle">${escapeHtml(label)}</text>
-    `;
-  }).join("");
+  const edgeSvg = impact
+    ? renderImpactEdges(uniqueImpactEdges(edges), positions, layout)
+    : renderDefaultEdges(edges, positions, graph.mode);
 
   const columnSvg = columns.map((column, columnIndex) => {
-    const x = ((columnIndex + 1) * width) / (columns.length + 1);
-    return `<text class="column-label" x="${x}" y="22" text-anchor="middle">${column.title}</text>`;
+    const x = layout.columnX[columnIndex];
+    return `<text class="column-label" x="${x}" y="22" text-anchor="middle">${escapeHtml(column.title)}</text>`;
   }).join("");
 
   const nodeSvg = Object.values(positions).map(({ x, y, node }) => {
@@ -365,28 +353,174 @@ function renderGraph(graph) {
     const stroke = node.focus ? "#ffffff" : color;
     return `
       <g class="node-card" data-id="${escapeHtml(node.id)}" data-kind="${node.kind}">
-        <rect x="${x - 86}" y="${y - 22}" width="172" height="44" rx="10" fill="#132028" stroke="${stroke}" stroke-width="${node.focus ? 2.4 : 1.4}" />
-        <circle cx="${x - 70}" cy="${y}" r="6" fill="${color}" />
-        <text x="${x - 58}" y="${y - 2}" fill="#e7eef3" font-size="12">${escapeHtml(shortLabel(node.label, 20))}</text>
-        <text x="${x - 58}" y="${y + 13}" fill="#9aadb8" font-size="10">${escapeHtml(shortLabel(node.subtitle || node.kind, 22))}</text>
+        <rect x="${x - nodeW / 2}" y="${y - NODE_H / 2}" width="${nodeW}" height="${NODE_H}" rx="10" fill="#132028" stroke="${stroke}" stroke-width="${node.focus ? 2.4 : 1.4}" />
+        <circle cx="${x - nodeW / 2 + 16}" cy="${y}" r="6" fill="${color}" />
+        <text x="${x - nodeW / 2 + 28}" y="${y - 2}" fill="#e7eef3" font-size="12">${escapeHtml(shortLabel(node.label, 18))}</text>
+        <text x="${x - nodeW / 2 + 28}" y="${y + 13}" fill="#9aadb8" font-size="10">${escapeHtml(shortLabel(node.subtitle || node.kind, 20))}</text>
       </g>
     `;
   }).join("");
 
-  els.graph.innerHTML = `<svg viewBox="0 0 ${width} ${height}" role="img">${columnSvg}${edgeSvg}${nodeSvg}</svg>`;
+  els.graph.innerHTML = `<svg viewBox="0 0 ${layout.width} ${layout.height}" width="${layout.width}" height="${layout.height}" role="img">${columnSvg}${edgeSvg}${nodeSvg}</svg>`;
   els.graph.querySelectorAll(".node-card").forEach((node) => {
     node.addEventListener("click", () => focusNode(node.dataset.id, node.dataset.kind));
   });
 }
 
+function defaultLayout(columns) {
+  const width = Math.max(720, columns.length * 250 + 40);
+  const height = 640;
+  const positions = {};
+  const columnX = [];
+  columns.forEach((column, columnIndex) => {
+    const x = ((columnIndex + 1) * width) / (columns.length + 1);
+    columnX.push(x);
+    column.nodes.forEach((node, index) => {
+      const y = ((index + 1) * height) / (column.nodes.length + 1);
+      positions[node.id] = { x, y, node, column: columnIndex };
+    });
+  });
+  return { width, height, positions, columnX };
+}
+
+function impactLayout(columns, availableWidth) {
+  const padX = 18;
+  const padTop = 46;
+  const rowGap = 36;
+  const count = Math.max(columns.length, 1);
+  const maxRows = Math.max(...columns.map((column) => column.nodes.length), 1);
+  const usable = Math.max(availableWidth, 640) - padX * 2;
+  const gutter = Math.max(108, Math.min(IMPACT_GUTTER, Math.floor(usable * 0.22)));
+  const nodeW = Math.max(148, Math.min(NODE_W, Math.floor((usable - gutter * Math.max(count - 1, 0)) / count)));
+  const width = padX * 2 + count * nodeW + Math.max(count - 1, 0) * gutter;
+  const height = Math.max(560, padTop + maxRows * (NODE_H + rowGap) + 36);
+  const positions = {};
+  const columnX = [];
+  columns.forEach((column, columnIndex) => {
+    const x = padX + nodeW / 2 + columnIndex * (nodeW + gutter);
+    columnX.push(x);
+    const block = column.nodes.length * NODE_H + Math.max(column.nodes.length - 1, 0) * rowGap;
+    const startY = padTop + NODE_H / 2 + Math.max((height - padTop - 36 - block) / 2, 0);
+    column.nodes.forEach((node, index) => {
+      const y = startY + index * (NODE_H + rowGap);
+      positions[node.id] = { x, y, node, column: columnIndex };
+    });
+  });
+  return { width, height, positions, columnX, nodeW, gutter };
+}
+
+function renderDefaultEdges(edges, positions, mode) {
+  return edges.map((edge) => {
+    const from = positions[edge.src];
+    const to = positions[edge.dst];
+    if (!from || !to) return "";
+    const midX = (from.x + to.x) / 2;
+    const midY = (from.y + to.y) / 2 - 10;
+    const structural = edge.rel === "PERFORMED" || edge.rel === "ACTED_ON";
+    const label = mode === "overview" || structural
+      ? (edge.count > 1 ? `×${edge.count}` : "")
+      : edge.rel.replaceAll("_", " ").toLowerCase();
+    return `
+      <line x1="${from.x}" y1="${from.y}" x2="${to.x}" y2="${to.y}" stroke="#5d7382" stroke-width="1.4" />
+      <text class="edge-label" x="${midX}" y="${midY}" text-anchor="middle">${escapeHtml(label)}</text>
+    `;
+  }).join("");
+}
+
+function uniqueImpactEdges(edges) {
+  const kept = new Map();
+  edges.forEach((edge) => {
+    const pair = [edge.src, edge.dst].sort().join("|");
+    const label = shortRel(edge.rel);
+    const current = kept.get(pair);
+    if (!current || label.length < shortRel(current.rel).length) kept.set(pair, edge);
+  });
+  return [...kept.values()];
+}
+
+function renderImpactEdges(edges, positions, layout) {
+  const nodeW = layout.nodeW || NODE_W;
+  const gutter = layout.gutter || IMPACT_GUTTER;
+  const drafts = edges.map((edge) => {
+    const from = positions[edge.src];
+    const to = positions[edge.dst];
+    if (!from || !to) return null;
+    const left = from.column <= to.column ? from : to;
+    const goingRight = from.column <= to.column;
+    return {
+      edge,
+      from,
+      to,
+      left,
+      hopSpan: Math.abs(to.column - from.column),
+      x1: goingRight ? from.x + nodeW / 2 : from.x - nodeW / 2,
+      x2: goingRight ? to.x - nodeW / 2 : to.x + nodeW / 2,
+      labelX: left.x + nodeW / 2 + gutter / 2,
+      labelY: (from.y + to.y) / 2,
+      text: shortRel(edge.rel),
+    };
+  }).filter(Boolean);
+  separateImpactLabels(drafts);
+  return drafts.map((draft) => {
+    const title = escapeHtml(draft.edge.rel);
+    const label = `<text class="edge-label" x="${draft.labelX}" y="${draft.labelY}" text-anchor="middle">${escapeHtml(draft.text)}<title>${title}</title></text>`;
+    if (draft.hopSpan > 1) {
+      const lift = Math.min(draft.from.y, draft.to.y) - 28;
+      return `
+        <path d="M ${draft.x1} ${draft.from.y} C ${draft.x1} ${lift}, ${draft.x2} ${lift}, ${draft.x2} ${draft.to.y}" fill="none" stroke="#5d7382" stroke-width="1.4" />
+        ${label}
+      `;
+    }
+    if (draft.from.column === draft.to.column) {
+      const side = draft.from.x + nodeW / 2 + 24;
+      return `
+        <path d="M ${draft.from.x + nodeW / 2} ${draft.from.y} C ${side} ${draft.from.y}, ${side} ${draft.to.y}, ${draft.to.x + nodeW / 2} ${draft.to.y}" fill="none" stroke="#5d7382" stroke-width="1.4" />
+        ${label}
+      `;
+    }
+    return `
+      <line x1="${draft.x1}" y1="${draft.from.y}" x2="${draft.x2}" y2="${draft.to.y}" stroke="#5d7382" stroke-width="1.4" />
+      ${label}
+    `;
+  }).join("");
+}
+
+function separateImpactLabels(drafts) {
+  const groups = new Map();
+  drafts.forEach((draft) => {
+    const key = Math.round(draft.labelX);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(draft);
+  });
+  groups.forEach((group) => {
+    group.sort((a, b) => a.labelY - b.labelY || a.text.localeCompare(b.text));
+    let previous = -Infinity;
+    group.forEach((draft) => {
+      if (draft.labelY - previous < 16) draft.labelY = previous + 16;
+      previous = draft.labelY;
+    });
+  });
+}
+
+function shortRel(rel) {
+  const text = String(rel || "").replaceAll("_", " ").toLowerCase();
+  if (text.includes("security")) return "security group";
+  if (text.includes("network")) return "network interface";
+  if (text.includes("subnet")) return "subnet";
+  if (text.includes("vpc")) return "vpc";
+  if (text.includes("role")) return "role";
+  return text.replace(/^is associated with /, "").replace(/^is contained in /, "").replace(/^contains /, "");
+}
+
 function columnize(nodes, mode, edges) {
   if (mode === "impact") {
     const depths = [...new Set(nodes.map((node) => node.depth || 0))].sort((a, b) => a - b);
-    return depths.map((depth) => ({
+    const columns = depths.map((depth) => ({
       title: depth === 0 ? "FOCUS" : `HOP ${depth}`,
       nodes: nodes.filter((node) => (node.depth || 0) === depth)
         .sort((a, b) => a.label.localeCompare(b.label)),
     })).filter((column) => column.nodes.length);
+    return orderImpactColumns(columns, edges || []);
   }
   const principals = nodes.filter((node) => node.kind === "Principal")
     .sort((a, b) => a.label.localeCompare(b.label));
@@ -417,6 +551,33 @@ function columnize(nodes, mode, edges) {
     columns.push({ title: "RESOURCES", nodes: resources });
   }
   return columns.filter((column) => column.nodes.length);
+}
+
+function orderImpactColumns(columns, edges) {
+  const rank = {};
+  columns.forEach((column, columnIndex) => {
+    column.nodes.forEach((node, index) => {
+      rank[node.id] = index;
+    });
+    if (columnIndex === 0) return;
+    const previous = columns[columnIndex - 1];
+    const neighborRank = {};
+    edges.forEach((edge) => {
+      const left = previous.nodes.find((node) => node.id === edge.src || node.id === edge.dst);
+      const right = column.nodes.find((node) => node.id === edge.src || node.id === edge.dst);
+      if (!left || !right) return;
+      const current = neighborRank[right.id];
+      const next = rank[left.id] ?? 99;
+      if (current === undefined || next < current) neighborRank[right.id] = next;
+    });
+    column.nodes.sort((a, b) => (
+      (neighborRank[a.id] ?? 99) - (neighborRank[b.id] ?? 99) || a.label.localeCompare(b.label)
+    ));
+    column.nodes.forEach((node, index) => {
+      rank[node.id] = index;
+    });
+  });
+  return columns;
 }
 
 function orderResources(resources, actions, principals, edges, mode) {
@@ -504,7 +665,7 @@ async function renderResourceDetails(data) {
   const asOf = state.cursor >= 0 && state.timeline[state.cursor]
     ? state.timeline[state.cursor].time
     : "";
-  const history = (data.history || []).filter((item) => !asOf || item.capturedAt <= asOf);
+  const history = (data.history || []).filter((item) => !asOf || timeAtOrBefore(item.capturedAt, asOf));
   const actionHtml = actions.length
     ? `<div class="activity">${actions.map(actionCard).join("")}</div>`
     : `<p class="muted">Nobody touched this resource in the selected range.</p>`;
@@ -677,6 +838,18 @@ function summarizeSnapshot(snapshot) {
   }
   if (config.state) return `State: ${JSON.stringify(config.state)}`;
   return snapshot.name || snapshot.resourceType || "";
+}
+
+function timeValue(value) {
+  const ms = Date.parse(value || "");
+  return Number.isNaN(ms) ? null : ms;
+}
+
+function timeAtOrBefore(value, asOf) {
+  const left = timeValue(value);
+  const right = timeValue(asOf);
+  if (left === null || right === null) return String(value || "") <= String(asOf || "");
+  return left <= right;
 }
 
 function toLocalInput(iso) {

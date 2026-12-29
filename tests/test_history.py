@@ -4,6 +4,7 @@ from audit_graph.diff import annotate_history, diff_snapshots
 from audit_graph.ingest import ingest_path
 from audit_graph.query import snapshot_diff, timeline
 from audit_graph.store import SqliteStore
+from audit_graph.timeutil import time_sort_key
 
 
 ACCOUNT = "111122223333"
@@ -67,7 +68,7 @@ def test_resource_timeline_includes_actions_and_config_snapshots():
     kinds = {item["kind"] for item in data["events"]}
     assert kinds == {"action", "config"}
     times = [item["time"] for item in data["events"]]
-    assert times == sorted(times)
+    assert times == sorted(times, key=time_sort_key)
     assert any(item["label"] == "AuthorizeSecurityGroupIngress" for item in data["events"])
     assert data["truncated"] is False
 

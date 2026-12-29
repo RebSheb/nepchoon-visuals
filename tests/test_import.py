@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from audit_graph.aws_query import AwsQueryError, fetch_query, region_from_function_url
-from audit_graph.ingest import ingest_path
+from audit_graph.ingest import MAX_DECOMPRESSED_BYTES, ingest_log_bytes, ingest_path
 from audit_graph.query import resource_history, summary
 from audit_graph.store import SqliteStore
 
@@ -93,6 +93,14 @@ def test_default_sample_walk_skips_import_example():
         store.get_node("arn:aws:ec2:us-east-1:111122223333:volume/vol-0a11d17c0import1")
         is None
     )
+
+
+def test_gzip_bomb_is_rejected_during_ingest():
+    store = SqliteStore(":memory:")
+    bomb = gzip.compress(b'{"Records":[{"eventName":"CreateVpc"}]}' + b"0" * (MAX_DECOMPRESSED_BYTES + 8))
+    counts = ingest_log_bytes(store, bomb)
+    assert counts["malformed"] == 1
+    assert summary(store)["actions"] == 0
 
 
 def test_function_url_region_and_read_only_path():
