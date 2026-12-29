@@ -1,11 +1,12 @@
 import base64
+import gzip
 import json
 import threading
 from http.client import HTTPConnection
 from pathlib import Path
 
-from audit_graph.demo_server import serve
-from audit_graph.ingest import ingest_path
+from audit_graph.demo_server import MAX_IMPORT_BYTES, serve
+from audit_graph.ingest import MAX_DECOMPRESSED_BYTES, ingest_path
 from audit_graph.store import SqliteStore
 from lambdas.query_handler import handler as query_handler
 
@@ -156,6 +157,56 @@ def test_dns_rebinding_host_is_rejected():
         conn.close()
         assert response.status == 403
         assert payload["error"] == "invalid host"
+    finally:
+        server.shutdown()
+        server.server_close()
+        store.close()
+
+
+def test_import_rejects_oversized_body_before_reading():
+    store = SqliteStore(":memory:")
+    server = _start(store)
+    try:
+        host, port = server.server_address
+        conn = HTTPConnection(host, port, timeout=5)
+        conn.putrequest("POST", "/api/import")
+        conn.putheader("Origin", _origin(server))
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", str(MAX_IMPORT_BYTES + 1))
+        conn.endheaders()
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        conn.close()
+        assert response.status == 413
+        assert "too large" in payload["error"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        store.close()
+
+
+def test_import_caps_decompressed_gzip():
+    store = SqliteStore(":memory:")
+    server = _start(store)
+    try:
+        bomb = gzip.compress(b'{"Records":[]}' + b"0" * (MAX_DECOMPRESSED_BYTES + 64))
+        status, payload = _request(
+            server,
+            "POST",
+            "/api/import",
+            {
+                "files": [
+                    {
+                        "name": "bomb.json.gz",
+                        "content": base64.b64encode(bomb).decode("ascii"),
+                    }
+                ]
+            },
+        )
+        assert status == 200
+        assert payload["counts"]["malformed"] >= 1
+        assert payload["counts"]["stored"] == 0
+        assert payload["summary"]["actions"] == 0
     finally:
         server.shutdown()
         server.server_close()

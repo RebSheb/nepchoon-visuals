@@ -29,6 +29,8 @@ from audit_graph.store import GraphStore
 logger = logging.getLogger(__name__)
 
 MAX_SUMMARY_CHARS = 1500
+MAX_COMPRESSED_BYTES = 20 * 1024 * 1024
+MAX_DECOMPRESSED_BYTES = 20 * 1024 * 1024
 
 
 def ingest_cloudtrail_event(
@@ -223,7 +225,11 @@ def ingest_log_bytes(
 ) -> dict[str, int]:
     """Ingest a CloudTrail log, Config snapshot, or Config history file."""
     counts = _empty_counts()
-    data = _decode_cloudtrail_payload(payload)
+    try:
+        data = _decode_cloudtrail_payload(payload)
+    except PayloadTooLarge:
+        counts["malformed"] += 1
+        return counts
     if data is None:
         counts["malformed"] += 1
         return counts
@@ -293,10 +299,15 @@ def ingest_path(
             if "CloudTrail-Digest" in normalized:
                 counts["skipped"] += 1
                 continue
+            try:
+                payload = _read_capped(file_path, MAX_COMPRESSED_BYTES)
+            except PayloadTooLarge:
+                counts["malformed"] += 1
+                continue
             _merge_counts(
                 counts,
                 ingest_log_bytes(
-                    store, file_path.read_bytes(), include_read_only=include_read_only
+                    store, payload, include_read_only=include_read_only
                 ),
             )
         else:
@@ -343,7 +354,9 @@ def process_s3_notification(
         if not is_cloudtrail_log_key(key):
             counts["skipped"] += 1
             continue
-        body = s3_client.get_object(Bucket=bucket, Key=key)["Body"].read()
+        body = s3_client.get_object(Bucket=bucket, Key=key)["Body"].read(
+            MAX_COMPRESSED_BYTES + 1
+        )
         _merge_counts(
             counts,
             ingest_cloudtrail_bytes(store, body, include_read_only=include_read_only),
@@ -470,13 +483,32 @@ def _created_resource(event_name: str, resource: dict) -> bool:
     ) not in ("AWS::EC2::VPC", "AWS::EC2::Subnet", "AWS::IAM::Policy")
 
 
+class PayloadTooLarge(ValueError):
+    """Raised when a log file or decompressed gzip exceeds the import cap."""
+
+
+def _read_capped(path: Path, limit: int) -> bytes:
+    size = path.stat().st_size
+    if size > limit:
+        raise PayloadTooLarge(f"{path} is larger than {limit} bytes")
+    data = path.read_bytes()
+    if len(data) > limit:
+        raise PayloadTooLarge(f"{path} is larger than {limit} bytes")
+    return data
+
+
 def _decode_cloudtrail_payload(payload: bytes) -> dict[str, Any] | None:
+    if len(payload) > MAX_COMPRESSED_BYTES:
+        raise PayloadTooLarge("compressed log is too large")
     raw = payload
     if payload[:2] == b"\x1f\x8b":
         try:
-            raw = gzip.GzipFile(fileobj=BytesIO(payload)).read()
+            with gzip.GzipFile(fileobj=BytesIO(payload)) as gz:
+                raw = gz.read(MAX_DECOMPRESSED_BYTES + 1)
         except OSError:
             return None
+        if len(raw) > MAX_DECOMPRESSED_BYTES:
+            raise PayloadTooLarge("decompressed log is too large")
     try:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):

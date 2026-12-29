@@ -12,7 +12,12 @@ from urllib.parse import parse_qs, urlparse
 
 from audit_graph import query
 from audit_graph.aws_query import AwsQueryError, fetch_query
-from audit_graph.ingest import ingest_log_bytes, ingest_path
+from audit_graph.ingest import (
+    MAX_COMPRESSED_BYTES,
+    PayloadTooLarge,
+    ingest_log_bytes,
+    ingest_path,
+)
 from audit_graph.report import build_report, render_report_html
 from audit_graph.store import GraphStore
 
@@ -57,7 +62,9 @@ class AuditRequestHandler(SimpleHTTPRequestHandler):
             return
         if not self._guard_state_change():
             return
-        length = int(self.headers.get("Content-Length") or 0)
+        length = self._content_length()
+        if length is None:
+            return
         body = self.rfile.read(length) if length else b""
         self._handle_api("POST", parsed.path, parse_qs(parsed.query), body)
 
@@ -92,6 +99,23 @@ class AuditRequestHandler(SimpleHTTPRequestHandler):
             self._reject(415, "content type must be application/json")
             return False
         return True
+
+    def _content_length(self) -> int | None:
+        raw = self.headers.get("Content-Length")
+        if raw in (None, ""):
+            return 0
+        try:
+            length = int(raw)
+        except ValueError:
+            self._reject(400, "invalid content length")
+            return None
+        if length < 0:
+            self._reject(400, "invalid content length")
+            return None
+        if length > MAX_IMPORT_BYTES:
+            self._reject(413, "import request is too large")
+            return None
+        return length
 
     def _reject(self, status: int, message: str) -> None:
         if urlparse(self.path).path.startswith("/api/"):
@@ -306,10 +330,17 @@ def _import_local(store: GraphStore, body: bytes, include_read_only: bool) -> di
         except (ValueError, TypeError):
             counts["malformed"] += 1
             continue
-        _merge_counts(
-            counts,
-            ingest_log_bytes(store, data, include_read_only=include_read_only),
-        )
+        if len(data) > MAX_COMPRESSED_BYTES:
+            counts["malformed"] += 1
+            imported.append(name)
+            continue
+        try:
+            _merge_counts(
+                counts,
+                ingest_log_bytes(store, data, include_read_only=include_read_only),
+            )
+        except PayloadTooLarge:
+            counts["malformed"] += 1
         imported.append(name)
 
     if not imported:
