@@ -117,6 +117,15 @@ def _sample_store():
     return store
 
 
+def test_viewer_escapes_model_output():
+    source = (ROOT / "viewer" / "app.js").read_text()
+    assert "escapeHtml(payload.answer" in source
+    assert "escapeHtml(item.label" in source
+    html = (ROOT / "viewer" / "index.html").read_text()
+    assert 'id="ask-panel"' in html
+    assert 'id="ask-question"' in html
+
+
 def test_completions_url_accepts_common_local_bases():
     assert (
         completions_url("http://127.0.0.1:11434")
