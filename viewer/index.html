@@ -15,12 +15,24 @@
     </div>
     <div>
       <div class="summary" id="summary"></div>
-      <p class="muted" style="text-align:right;margin-top:6px">Counts cover the full sample window. The graph and lists follow the time filter.</p>
+      <p class="muted" id="source-note" style="text-align:right;margin-top:6px">Counts cover the full sample window. The graph and lists follow the time filter.</p>
     </div>
   </header>
 
   <main class="layout">
     <aside class="panel controls">
+      <section id="import-panel">
+        <h2>Import logs</h2>
+        <label>CloudTrail or Config path
+          <input id="import-path" type="text" placeholder="sample_data/import-example">
+        </label>
+        <label>Or choose files
+          <input id="import-files" type="file" multiple accept=".json,.gz,application/json,application/gzip">
+        </label>
+        <button id="import" class="primary">Import into this graph</button>
+        <p class="muted" id="import-status">Gzipped logs, folders, and Config snapshots are accepted.</p>
+      </section>
+
       <section>
         <h2>Audit questions</h2>
         <button class="question" data-question="overview">Overview of recent changes</button>

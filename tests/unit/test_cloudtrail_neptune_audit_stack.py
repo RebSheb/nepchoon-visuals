@@ -43,6 +43,14 @@ def test_trail_records_write_only_management_events():
     )
 
 
+def test_query_url_requires_iam():
+    template = _template()
+    template.has_resource_properties(
+        "AWS::Lambda::Url",
+        {"AuthType": "AWS_IAM"},
+    )
+
+
 def test_config_recorder_is_scoped():
     template = _template()
     template.has_resource_properties(

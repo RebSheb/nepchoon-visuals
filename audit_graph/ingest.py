@@ -213,19 +213,67 @@ def ingest_cloudtrail_bytes(
     payload: bytes,
     include_read_only: bool = False,
 ) -> dict[str, int]:
+    return ingest_log_bytes(store, payload, include_read_only=include_read_only)
+
+
+def ingest_log_bytes(
+    store: GraphStore,
+    payload: bytes,
+    include_read_only: bool = False,
+) -> dict[str, int]:
+    """Ingest a CloudTrail log, Config snapshot, or Config history file."""
     counts = _empty_counts()
     data = _decode_cloudtrail_payload(payload)
     if data is None:
         counts["malformed"] += 1
         return counts
-    records = data.get("Records") if isinstance(data, dict) else None
-    if not isinstance(records, list):
+    return ingest_log_payload(store, data, include_read_only=include_read_only)
+
+
+def ingest_log_payload(
+    store: GraphStore,
+    payload: Any,
+    include_read_only: bool = False,
+) -> dict[str, int]:
+    counts = _empty_counts()
+    if is_s3_test_event(payload if isinstance(payload, dict) else None):
+        counts["skipped"] += 1
+        return counts
+    if not isinstance(payload, dict):
         counts["malformed"] += 1
         return counts
-    for event in records:
-        result = ingest_cloudtrail_event(store, event, include_read_only=include_read_only)
+
+    records = payload.get("Records")
+    if isinstance(records, list):
+        for event in records:
+            result = ingest_cloudtrail_event(
+                store, event, include_read_only=include_read_only
+            )
+            counts[result] = counts.get(result, 0) + 1
+        return counts
+
+    items = payload.get("configurationItems")
+    if isinstance(items, list):
+        for item in items:
+            result = ingest_config_item(store, item if isinstance(item, dict) else {})
+            counts[result] = counts.get(result, 0) + 1
+        return counts
+
+    if payload.get("detail-type") == "Config Configuration Item Change" or payload.get(
+        "configurationItem"
+    ):
+        item = payload.get("configurationItem") or (
+            payload.get("detail") or {}
+        ).get("configurationItem") or payload
+        result = ingest_config_item(store, item if isinstance(item, dict) else {})
         counts[result] = counts.get(result, 0) + 1
+        return counts
+
+    counts["skipped"] += 1
     return counts
+
+
+OPTIONAL_SAMPLE_DIRS = {"import-example"}
 
 
 def ingest_path(
@@ -237,49 +285,37 @@ def ingest_path(
     counts = _empty_counts()
     files = [root] if root.is_file() else sorted(p for p in root.rglob("*") if p.is_file())
     for file_path in files:
+        if root.is_dir() and _is_optional_sample(root, file_path):
+            continue
         name = file_path.name
         normalized = str(file_path).replace("\\", "/")
-        if name.endswith(".json.gz"):
+        if name.endswith(".json.gz") or name.endswith(".json"):
             if "CloudTrail-Digest" in normalized:
                 counts["skipped"] += 1
                 continue
             _merge_counts(
                 counts,
-                ingest_cloudtrail_bytes(
+                ingest_log_bytes(
                     store, file_path.read_bytes(), include_read_only=include_read_only
                 ),
             )
-        elif name.endswith(".json"):
-            try:
-                payload = json.loads(file_path.read_text())
-            except json.JSONDecodeError:
-                counts["malformed"] += 1
-                continue
-            if is_s3_test_event(payload):
-                counts["skipped"] += 1
-                continue
-            if payload.get("detail-type") == "Config Configuration Item Change" or payload.get(
-                "configurationItem"
-            ):
-                item = payload.get("configurationItem") or (
-                    payload.get("detail") or {}
-                ).get("configurationItem") or payload
-                result = ingest_config_item(store, item)
-                counts[result] = counts.get(result, 0) + 1
-            elif isinstance(payload.get("Records"), list):
-                _merge_counts(
-                    counts,
-                    ingest_cloudtrail_bytes(
-                        store,
-                        file_path.read_bytes(),
-                        include_read_only=include_read_only,
-                    ),
-                )
-            else:
-                counts["skipped"] += 1
         else:
             counts["skipped"] += 1
     return counts
+
+
+def _is_optional_sample(root: Path, file_path: Path) -> bool:
+    """Keep import fixtures out of a parent sample_data walk.
+
+    Pointing ingest at the fixture folder itself still loads those files.
+    """
+    if root.name in OPTIONAL_SAMPLE_DIRS:
+        return False
+    try:
+        relative = file_path.relative_to(root)
+    except ValueError:
+        return False
+    return any(part in OPTIONAL_SAMPLE_DIRS for part in relative.parts)
 
 
 def process_s3_notification(
