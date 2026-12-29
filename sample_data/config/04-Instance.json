@@ -1,0 +1,46 @@
+{
+  "detail-type": "Config Configuration Item Change",
+  "source": "aws.config",
+  "detail": {
+    "configurationItem": {
+      "accountId": "111122223333",
+      "awsRegion": "us-east-1",
+      "resourceType": "AWS::EC2::Instance",
+      "resourceId": "i-0a11d17c0web001",
+      "resourceName": "web-1",
+      "ARN": "arn:aws:ec2:us-east-1:111122223333:instance/i-0a11d17c0web001",
+      "configurationItemCaptureTime": "2026-12-10T10:01:00.000Z",
+      "configurationItemStatus": "ResourceDiscovered",
+      "configuration": {
+        "instanceType": "t3.micro",
+        "subnetId": "subnet-0a11d17c0demo01",
+        "vpcId": "vpc-0a11d17c0demo001"
+      },
+      "relationships": [
+        {
+          "resourceId": "sg-0a11d17c0web001",
+          "resourceType": "AWS::EC2::SecurityGroup",
+          "relationshipName": "Is associated with SecurityGroup"
+        },
+        {
+          "resourceId": "subnet-0a11d17c0demo01",
+          "resourceType": "AWS::EC2::Subnet",
+          "relationshipName": "Is contained in Subnet"
+        },
+        {
+          "resourceId": "vpc-0a11d17c0demo001",
+          "resourceType": "AWS::EC2::VPC",
+          "relationshipName": "Is contained in Vpc"
+        },
+        {
+          "resourceId": "eni-0a11d17c0web001",
+          "resourceType": "AWS::EC2::NetworkInterface",
+          "relationshipName": "Contains NetworkInterface"
+        }
+      ],
+      "tags": {
+        "Environment": "synthetic-demo"
+      }
+    }
+  }
+}

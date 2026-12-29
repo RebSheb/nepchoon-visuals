@@ -1,0 +1,30 @@
+{
+  "detail-type": "Config Configuration Item Change",
+  "source": "aws.config",
+  "detail": {
+    "configurationItem": {
+      "accountId": "111122223333",
+      "awsRegion": "us-east-1",
+      "resourceType": "AWS::EC2::Subnet",
+      "resourceId": "subnet-0a11d17c0demo01",
+      "resourceName": "subnet-0a11d17c0demo01",
+      "ARN": "arn:aws:ec2:us-east-1:111122223333:subnet/subnet-0a11d17c0demo01",
+      "configurationItemCaptureTime": "2026-12-10T09:05:30.000Z",
+      "configurationItemStatus": "ResourceDiscovered",
+      "configuration": {
+        "vpcId": "vpc-0a11d17c0demo001",
+        "cidrBlock": "10.20.1.0/24"
+      },
+      "relationships": [
+        {
+          "resourceId": "vpc-0a11d17c0demo001",
+          "resourceType": "AWS::EC2::VPC",
+          "relationshipName": "Is contained in Vpc"
+        }
+      ],
+      "tags": {
+        "Environment": "synthetic-demo"
+      }
+    }
+  }
+}

@@ -8,4 +8,10 @@ __pycache__
 # CDK asset staging directory
 .cdk.staging
 cdk.out
+
+# Local demo database
+.demo/
+
+# Lambda build archives are produced at synth/deploy time
+*.zip
 lambda/lambda.zip

@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AWS Audit Graph</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="icon" href="data:,">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <p class="eyebrow">Neptune Audit Visualizer</p>
+      <h1>Who changed what, and what else is connected</h1>
+    </div>
+    <div>
+      <div class="summary" id="summary"></div>
+      <p class="muted" style="text-align:right;margin-top:6px">Counts cover the full sample window. The graph and lists follow the time filter.</p>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="panel controls">
+      <section>
+        <h2>Audit questions</h2>
+        <button class="question" data-question="overview">Overview of recent changes</button>
+        <button class="question" data-question="principal">Everything a principal did</button>
+        <button class="question" data-question="resource">Who touched a resource</button>
+        <button class="question" data-question="sensitive">Security-sensitive changes</button>
+      </section>
+
+      <section>
+        <h2>Focus</h2>
+        <label>Principal
+          <select id="principal"></select>
+        </label>
+        <label>Resource
+          <select id="resource"></select>
+        </label>
+      </section>
+
+      <section>
+        <h2>Time range</h2>
+        <label>From
+          <input id="start" type="datetime-local">
+        </label>
+        <label>To
+          <input id="end" type="datetime-local">
+        </label>
+        <button id="apply" class="primary">Apply filters</button>
+      </section>
+
+      <section>
+        <h2>Legend</h2>
+        <ul class="legend">
+          <li><span class="swatch principal"></span>Principal</li>
+          <li><span class="swatch action"></span>Action</li>
+          <li><span class="swatch resource"></span>Resource</li>
+          <li><span class="swatch sensitive"></span>Security-sensitive</li>
+          <li><span class="swatch failed"></span>Failed call</li>
+        </ul>
+      </section>
+    </aside>
+
+    <section class="panel graph-panel">
+      <div class="panel-head">
+        <h2 id="graph-title">Overview</h2>
+        <p id="graph-note">Principals are linked to the resources they changed. Open a question to see the actions in between.</p>
+      </div>
+      <div id="graph" class="graph" aria-label="Audit graph"></div>
+    </section>
+
+    <aside class="panel details">
+      <div class="panel-head">
+        <h2 id="detail-title">Activity</h2>
+        <p id="detail-note">Select a question or a node.</p>
+      </div>
+      <div id="details"></div>
+    </aside>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

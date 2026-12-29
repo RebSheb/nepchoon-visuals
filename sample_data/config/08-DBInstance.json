@@ -1,0 +1,30 @@
+{
+  "detail-type": "Config Configuration Item Change",
+  "source": "aws.config",
+  "detail": {
+    "configurationItem": {
+      "accountId": "111122223333",
+      "awsRegion": "us-east-1",
+      "resourceType": "AWS::RDS::DBInstance",
+      "resourceId": "audit-demo-db",
+      "resourceName": "audit-demo-db",
+      "ARN": "arn:aws:rds:us-east-1:111122223333:db:audit-demo-db",
+      "configurationItemCaptureTime": "2026-12-10T11:02:00.000Z",
+      "configurationItemStatus": "ResourceDiscovered",
+      "configuration": {
+        "engine": "postgres",
+        "publiclyAccessible": false
+      },
+      "relationships": [
+        {
+          "resourceId": "sg-0a11d17c0web001",
+          "resourceType": "AWS::EC2::SecurityGroup",
+          "relationshipName": "Is associated with SecurityGroup"
+        }
+      ],
+      "tags": {
+        "Environment": "synthetic-demo"
+      }
+    }
+  }
+}

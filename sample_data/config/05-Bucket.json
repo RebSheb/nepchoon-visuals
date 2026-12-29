@@ -1,0 +1,23 @@
+{
+  "detail-type": "Config Configuration Item Change",
+  "source": "aws.config",
+  "detail": {
+    "configurationItem": {
+      "accountId": "111122223333",
+      "awsRegion": "us-east-1",
+      "resourceType": "AWS::S3::Bucket",
+      "resourceId": "synthetic-audit-artifacts-111122223333",
+      "resourceName": "synthetic-audit-artifacts-111122223333",
+      "ARN": "arn:aws:s3:::synthetic-audit-artifacts-111122223333",
+      "configurationItemCaptureTime": "2026-12-10T10:00:40.000Z",
+      "configurationItemStatus": "ResourceDiscovered",
+      "configuration": {
+        "name": "synthetic-audit-artifacts-111122223333"
+      },
+      "relationships": [],
+      "tags": {
+        "Environment": "synthetic-demo"
+      }
+    }
+  }
+}

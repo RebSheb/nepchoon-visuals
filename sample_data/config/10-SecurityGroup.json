@@ -1,0 +1,39 @@
+{
+  "detail-type": "Config Configuration Item Change",
+  "source": "aws.config",
+  "detail": {
+    "configurationItem": {
+      "accountId": "111122223333",
+      "awsRegion": "us-east-1",
+      "resourceType": "AWS::EC2::SecurityGroup",
+      "resourceId": "sg-0a11d17c0web001",
+      "resourceName": "web-sg",
+      "ARN": "arn:aws:ec2:us-east-1:111122223333:security-group/sg-0a11d17c0web001",
+      "configurationItemCaptureTime": "2026-12-12T16:00:20.000Z",
+      "configurationItemStatus": "OK",
+      "configuration": {
+        "groupName": "web-sg",
+        "vpcId": "vpc-0a11d17c0demo001",
+        "ipPermissions": [
+          {
+            "fromPort": 443,
+            "toPort": 443,
+            "ipRanges": [
+              "10.20.0.0/16"
+            ]
+          }
+        ]
+      },
+      "relationships": [
+        {
+          "resourceId": "vpc-0a11d17c0demo001",
+          "resourceType": "AWS::EC2::VPC",
+          "relationshipName": "Is contained in Vpc"
+        }
+      ],
+      "tags": {
+        "Environment": "synthetic-demo"
+      }
+    }
+  }
+}
