@@ -504,7 +504,7 @@ async function renderResourceDetails(data) {
   const asOf = state.cursor >= 0 && state.timeline[state.cursor]
     ? state.timeline[state.cursor].time
     : "";
-  const history = (data.history || []).filter((item) => !asOf || item.capturedAt <= asOf);
+  const history = (data.history || []).filter((item) => !asOf || timeAtOrBefore(item.capturedAt, asOf));
   const actionHtml = actions.length
     ? `<div class="activity">${actions.map(actionCard).join("")}</div>`
     : `<p class="muted">Nobody touched this resource in the selected range.</p>`;
@@ -677,6 +677,18 @@ function summarizeSnapshot(snapshot) {
   }
   if (config.state) return `State: ${JSON.stringify(config.state)}`;
   return snapshot.name || snapshot.resourceType || "";
+}
+
+function timeValue(value) {
+  const ms = Date.parse(value || "");
+  return Number.isNaN(ms) ? null : ms;
+}
+
+function timeAtOrBefore(value, asOf) {
+  const left = timeValue(value);
+  const right = timeValue(asOf);
+  if (left === null || right === null) return String(value || "") <= String(asOf || "");
+  return left <= right;
 }
 
 function toLocalInput(iso) {

@@ -7,6 +7,7 @@ from typing import Any
 
 from audit_graph.query import _action_view, _in_range
 from audit_graph.store import GraphStore
+from audit_graph.timeutil import parse_time, time_sort_key
 
 DELETE_PREFIXES = ("Delete", "Terminate", "Remove")
 LOGGING_EVENTS = {
@@ -36,7 +37,7 @@ def unusual_activity(
     actions = []
     for node in store.list_nodes("Action"):
         actions.append(_action_view(store, node))
-    actions.sort(key=lambda item: item.get("eventTime") or "")
+    actions.sort(key=lambda item: time_sort_key(item.get("eventTime") or ""))
     window = [
         action
         for action in actions
@@ -47,7 +48,7 @@ def unusual_activity(
     findings.extend(_new_source_ips(actions, window))
     findings.extend(_deletion_bursts(window))
     findings.extend(_high_risk_changes(window))
-    findings.sort(key=lambda item: item.get("eventTime") or "", reverse=True)
+    findings.sort(key=lambda item: time_sort_key(item.get("eventTime") or ""), reverse=True)
     return {
         "question": "unusual activity",
         "findings": findings,
@@ -222,9 +223,4 @@ def _finding_graph(findings: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _parse_time(value: str) -> datetime | None:
-    if not value:
-        return None
-    try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
+    return parse_time(value)

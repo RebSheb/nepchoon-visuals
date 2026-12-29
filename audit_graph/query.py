@@ -7,6 +7,7 @@ from typing import Any
 from audit_graph.diff import annotate_history, diff_snapshots
 from audit_graph.resources import is_sensitive_resource
 from audit_graph.store import GraphStore
+from audit_graph.timeutil import compare_time, in_range as _in_range, time_sort_key
 
 MAX_GRAPH_ACTIONS = 12
 MAX_GRAPH_NODES = 36
@@ -15,7 +16,10 @@ MAX_GRAPH_NODES = 36
 def summary(store: GraphStore) -> dict[str, Any]:
     nodes = store.list_nodes()
     actions = [node for node in nodes if node["kind"] == "Action"]
-    times = sorted(node["props"].get("eventTime") or "" for node in actions if node["props"].get("eventTime"))
+    times = sorted(
+        (node["props"].get("eventTime") or "" for node in actions if node["props"].get("eventTime")),
+        key=time_sort_key,
+    )
     return {
         "principals": sum(1 for node in nodes if node["kind"] == "Principal"),
         "resources": sum(1 for node in nodes if node["kind"] == "Resource"),
@@ -53,7 +57,7 @@ def principal_activity(
         if not action or not _in_range(action["props"].get("eventTime") or "", start, end):
             continue
         actions.append(_action_view(store, action))
-    actions.sort(key=lambda item: item["eventTime"], reverse=True)
+    actions.sort(key=lambda item: time_sort_key(item["eventTime"]), reverse=True)
     return {
         "question": "everything a principal did",
         "principal": _public_node(principal) if principal else None,
@@ -80,7 +84,7 @@ def resource_activity(
             actions.append(view)
             if view.get("principal"):
                 principals[view["principal"]["id"]] = view["principal"]
-    actions.sort(key=lambda item: item["eventTime"], reverse=True)
+    actions.sort(key=lambda item: time_sort_key(item["eventTime"]), reverse=True)
     return {
         "question": "who touched a resource",
         "resource": _public_node(resource) if resource else None,
@@ -101,7 +105,7 @@ def sensitive_changes(
         if not _in_range(node["props"].get("eventTime") or "", start, end):
             continue
         actions.append(_action_view(store, node))
-    actions.sort(key=lambda item: item["eventTime"], reverse=True)
+    actions.sort(key=lambda item: time_sort_key(item["eventTime"]), reverse=True)
     return {
         "question": "recent changes to security-sensitive resources",
         "actions": actions,
@@ -137,7 +141,7 @@ def sensitive_graph(store: GraphStore, actions: list[dict[str, Any]]) -> dict[st
                 }
             else:
                 current["count"] += 1
-                if event_time > current["timestamp"]:
+                if compare_time(event_time, current["timestamp"]) > 0:
                     current["timestamp"] = event_time
                 if action.get("outcome") == "failed":
                     current["failed"] += 1
@@ -169,7 +173,7 @@ def neighborhood(
             for edge in store.edges_from(focus["id"], "PERFORMED")
             if _action_in_range(store, edge["dst"], start, end)
         ]
-        action_edges.sort(key=lambda edge: edge["timestamp"], reverse=True)
+        action_edges.sort(key=lambda edge: time_sort_key(edge["timestamp"]), reverse=True)
         for edge in action_edges[:MAX_GRAPH_ACTIONS]:
             _add_action_slice(store, edge["dst"], nodes, edges)
         for edge in store.edges_from(focus["id"], "ASSUMED_ROLE"):
@@ -181,7 +185,7 @@ def neighborhood(
             for edge in store.edges_to(focus["id"], "ACTED_ON")
             if _action_in_range(store, edge["src"], start, end)
         ]
-        action_edges.sort(key=lambda edge: edge["timestamp"], reverse=True)
+        action_edges.sort(key=lambda edge: time_sort_key(edge["timestamp"]), reverse=True)
         for edge in action_edges[:MAX_GRAPH_ACTIONS]:
             action = store.get_node(edge["src"])
             if not action:
@@ -245,7 +249,7 @@ def overview_graph(store: GraphStore, start: str = "", end: str = "") -> dict[st
                 }
             else:
                 current["count"] += 1
-                if event_time > current["timestamp"]:
+                if compare_time(event_time, current["timestamp"]) > 0:
                     current["timestamp"] = event_time
                 if action["props"].get("outcome") == "failed":
                     current["failed"] += 1
@@ -253,7 +257,11 @@ def overview_graph(store: GraphStore, start: str = "", end: str = "") -> dict[st
     edges = list(aggregated.values())
     # Keep the overview small: drop resources with no edges after a cap.
     if len(nodes) > MAX_GRAPH_NODES:
-        ranked = sorted(edges, key=lambda item: (item["count"], item["timestamp"]), reverse=True)
+        ranked = sorted(
+            edges,
+            key=lambda item: (item["count"], time_sort_key(item["timestamp"])),
+            reverse=True,
+        )
         keep = set()
         kept_edges = []
         for edge in ranked:
@@ -367,7 +375,7 @@ def timeline(
                 }
             )
 
-    events.sort(key=lambda item: (item.get("time") or "", item.get("kind") or ""))
+    events.sort(key=lambda item: (time_sort_key(item.get("time") or ""), item.get("kind") or ""))
     truncated = len(events) > 200
     return {
         "events": events[:200],
@@ -515,14 +523,6 @@ def _resolve_node(store: GraphStore, node_id: str) -> dict[str, Any] | None:
         return node
     resolved = store.resolve_alias(node_id)
     return store.get_node(resolved) if resolved else None
-
-
-def _in_range(timestamp: str, start: str, end: str) -> bool:
-    if start and timestamp and timestamp < start:
-        return False
-    if end and timestamp and timestamp > end:
-        return False
-    return True
 
 
 def _action_in_range(store: GraphStore, action_id: str, start: str, end: str) -> bool:

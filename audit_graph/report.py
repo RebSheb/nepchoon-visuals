@@ -15,6 +15,7 @@ from audit_graph.query import (
     timeline,
 )
 from audit_graph.store import GraphStore
+from audit_graph.timeutil import time_sort_key
 
 
 def build_report(
@@ -98,7 +99,7 @@ def build_report(
         "window": {"start": start, "end": end},
         "principals": sorted(principals.values(), key=lambda item: item.get("label") or ""),
         "resources": sorted(resources.values(), key=lambda item: item.get("label") or ""),
-        "actions": sorted(actions, key=lambda item: item.get("eventTime") or ""),
+        "actions": sorted(actions, key=lambda item: time_sort_key(item.get("eventTime") or "")),
         "timeline": events.get("events") or [],
         "findings": findings,
     }
