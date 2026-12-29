@@ -92,3 +92,27 @@ A depth-2 walk is a handful of DynamoDB key lookups per node, capped at
 24 nodes. There is no new index and no always-on query capacity.
 
 ![Impact of the web security group at two hops](images/impact-view.png)
+
+## Unusual activity
+
+The viewer flags events that deserve a closer look and explains each flag:
+
+- A principal appears from a source IP that principal has not used before
+- The same principal makes a burst of deletion calls
+- A high-risk change, such as stopping CloudTrail logging, opening a
+  security group to the world, or attaching a broad administrator policy
+
+The sample account includes a synthetic incident on 13 December: `bob`
+appears from `198.51.100.77`, stops logging, attaches
+`AdministratorAccess`, and deletes two volumes.
+
+### Use it
+
+1. Start the demo and open **Unusual activity**.
+2. Read the reason on each card.
+3. Narrow the time range if you want one day of the sample.
+
+Detection runs over the actions already stored for the viewer. It does
+not add a detector service or extra writes.
+
+![Unusual activity flags with the reason for each event](images/unusual-activity.png)

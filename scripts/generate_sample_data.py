@@ -321,6 +321,67 @@ def build_events() -> list[dict]:
                 }
             },
         ),
+        event(
+            "evt-stop-logging",
+            "2026-12-13T15:00:00Z",
+            "StopLogging",
+            "cloudtrail.amazonaws.com",
+            bob(),
+            {"name": "synthetic-audit-trail"},
+            None,
+            source_ip="198.51.100.77",
+            resources=[
+                {
+                    "ARN": f"arn:aws:cloudtrail:{REGION}:{ACCOUNT}:trail/synthetic-audit-trail",
+                    "type": "AWS::CloudTrail::Trail",
+                }
+            ],
+        ),
+        event(
+            "evt-attach-admin",
+            "2026-12-13T15:02:00Z",
+            "AttachRolePolicy",
+            "iam.amazonaws.com",
+            bob(),
+            {
+                "roleName": "app-runtime-role",
+                "policyArn": "arn:aws:iam::aws:policy/AdministratorAccess",
+            },
+            None,
+            source_ip="198.51.100.77",
+        ),
+        event(
+            "evt-delete-volume-a",
+            "2026-12-13T15:05:00Z",
+            "DeleteVolume",
+            "ec2.amazonaws.com",
+            bob(),
+            {"volumeId": "vol-0a11d17c0scratch1"},
+            {"_return": True},
+            source_ip="198.51.100.77",
+        ),
+        event(
+            "evt-delete-volume-b",
+            "2026-12-13T15:06:00Z",
+            "DeleteVolume",
+            "ec2.amazonaws.com",
+            bob(),
+            {"volumeId": "vol-0a11d17c0scratch2"},
+            {"_return": True},
+            source_ip="198.51.100.77",
+        ),
+        event(
+            "evt-delete-sg-denied",
+            "2026-12-13T15:07:00Z",
+            "DeleteSecurityGroup",
+            "ec2.amazonaws.com",
+            bob(),
+            {"groupId": "sg-0a11d17c0web001"},
+            None,
+            error_code="DependencyViolation",
+            error_message="resource sg-0a11d17c0web001 has a dependent object",
+            source_ip="198.51.100.77",
+        ),
         # Malformed CloudTrail record: missing eventTime.
         {"eventName": "CreateVpc", "userIdentity": alice()},
     ]
@@ -534,6 +595,7 @@ def event(
     error_message="",
     read_only=False,
     resources=None,
+    source_ip="203.0.113.10",
 ):
     payload = {
         "eventVersion": "1.09",
@@ -542,7 +604,7 @@ def event(
         "eventName": event_name,
         "eventSource": source,
         "awsRegion": REGION if not source.startswith("iam.") else "us-east-1",
-        "sourceIPAddress": "203.0.113.10",
+        "sourceIPAddress": source_ip,
         "userAgent": "synthetic-demo",
         "userIdentity": identity,
         "requestParameters": request,

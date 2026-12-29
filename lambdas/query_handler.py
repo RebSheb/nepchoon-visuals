@@ -7,6 +7,7 @@ import os
 from urllib.parse import parse_qs
 
 from audit_graph import query
+from audit_graph.anomaly import unusual_activity
 from audit_graph.impact import impact_view
 from audit_graph.store import DynamoStore
 
@@ -43,6 +44,7 @@ def handler(event, context):
             store, params.get("resource") or "", start, end
         ),
         "/api/questions/sensitive": lambda: query.sensitive_changes(store, start, end),
+        "/api/questions/unusual": lambda: unusual_activity(store, start, end),
         "/api/history": lambda: query.resource_history(store, params.get("resource") or ""),
         "/api/diff": lambda: query.snapshot_diff(
             store,
