@@ -120,6 +120,17 @@ class AuditRequestHandler(SimpleHTTPRequestHandler):
             return query.sensitive_changes(store, start, end)
         if path == "/api/history":
             return query.resource_history(store, _first(params, "resource"))
+        if path == "/api/diff":
+            return query.snapshot_diff(
+                store,
+                _first(params, "resource"),
+                _first(params, "before"),
+                _first(params, "after"),
+            )
+        if path == "/api/timeline":
+            return query.timeline(
+                store, start, end, _first(params, "resource")
+            )
         return {"error": f"unknown path {path}"}
 
     def _write_json(self, status: int, payload: Any) -> None:

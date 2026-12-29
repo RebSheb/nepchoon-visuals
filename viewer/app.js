@@ -2,6 +2,12 @@ const state = {
   question: "overview",
   principals: [],
   resources: [],
+  timeline: [],
+  cursor: -1,
+  playing: false,
+  playTimer: null,
+  diffBefore: "",
+  diffAfter: "",
 };
 
 const els = {
@@ -23,16 +29,38 @@ document.querySelectorAll(".question").forEach((button) => {
     state.question = button.dataset.question;
     document.querySelectorAll(".question").forEach((item) => item.classList.remove("active"));
     button.classList.add("active");
+    stopPlayback();
+    state.cursor = -1;
     refresh();
   });
 });
-document.getElementById("apply").addEventListener("click", refresh);
+document.getElementById("apply").addEventListener("click", () => {
+  stopPlayback();
+  state.cursor = -1;
+  refresh();
+});
 document.getElementById("import").addEventListener("click", importLogs);
+document.getElementById("timeline-play").addEventListener("click", togglePlayback);
+document.getElementById("timeline-slider").addEventListener("input", (event) => {
+  stopPlayback();
+  state.cursor = Number(event.target.value);
+  refresh({keepTimeline: true});
+});
 els.principal.addEventListener("change", () => {
-  if (state.question === "principal") refresh();
+  if (state.question === "principal") {
+    stopPlayback();
+    state.cursor = -1;
+    refresh();
+  }
 });
 els.resource.addEventListener("change", () => {
-  if (state.question === "resource") refresh();
+  if (state.question === "resource") {
+    stopPlayback();
+    state.cursor = -1;
+    state.diffBefore = "";
+    state.diffAfter = "";
+    refresh();
+  }
 });
 
 init();
@@ -61,6 +89,9 @@ async function init() {
   if (preferredPrincipal) els.principal.value = preferredPrincipal.id;
   if (preferredResource) els.resource.value = preferredResource.id;
   document.querySelector('.question[data-question="overview"]').classList.add("active");
+  state.cursor = -1;
+  state.diffBefore = "";
+  state.diffAfter = "";
   refresh();
 }
 
@@ -105,7 +136,9 @@ function fileToBase64(file) {
   });
 }
 
-async function refresh() {
+async function refresh(options = {}) {
+  if (!options.keepTimeline) await loadTimeline();
+  renderTimeline();
   const range = currentRange();
   if (state.question === "overview") {
     const graph = await getJson(`/api/overview?${range}`);
@@ -133,18 +166,79 @@ async function refresh() {
     els.graphTitle.textContent = data.resource ? `Connections for ${data.resource.label}` : "Resource activity";
     els.graphNote.textContent = "Who acted on the resource, plus the resources Config says it is connected to.";
     els.detailTitle.textContent = "Who touched this resource";
-    els.detailNote.textContent = "History below comes from AWS Config snapshots.";
+    els.detailNote.textContent = "Diffs compare Config snapshots. The timeline can stop at any change.";
     renderGraph(data.graph);
-    renderResourceDetails(data);
+    await renderResourceDetails(data);
     return;
   }
   const data = await getJson(`/api/questions/sensitive?${range}`);
   els.graphTitle.textContent = "Security-sensitive changes";
-    els.graphNote.textContent = "Principals are linked to the security-sensitive resources they changed. The list has the individual calls.";
+  els.graphNote.textContent = "Principals are linked to the security-sensitive resources they changed. The list has the individual calls.";
   els.detailTitle.textContent = "Security group, IAM, and bucket changes";
   els.detailNote.textContent = "Includes failed attempts as well as successful changes.";
   renderGraph(data.graph);
   renderActions(data.actions || [], "No security-sensitive changes in this range.");
+}
+
+async function loadTimeline() {
+  const params = new URLSearchParams(filterRange());
+  if (state.question === "resource" && els.resource.value) {
+    params.set("resource", els.resource.value);
+  }
+  const data = await getJson(`/api/timeline?${params}`);
+  state.timeline = data.events || [];
+  if (state.cursor >= state.timeline.length) state.cursor = -1;
+}
+
+function renderTimeline() {
+  const slider = document.getElementById("timeline-slider");
+  const label = document.getElementById("timeline-label");
+  const play = document.getElementById("timeline-play");
+  const last = Math.max(state.timeline.length - 1, 0);
+  slider.max = String(last);
+  slider.value = String(state.cursor < 0 ? last : state.cursor);
+  play.textContent = state.playing ? "Pause" : "Play";
+  if (!state.timeline.length) {
+    label.textContent = "No changes in this time window.";
+    return;
+  }
+  if (state.cursor < 0) {
+    label.textContent = `Showing all ${state.timeline.length} changes in the selected window.`;
+    return;
+  }
+  const event = state.timeline[state.cursor];
+  const who = event.principal ? ` by ${event.principal}` : "";
+  label.textContent = `As of ${event.time}: ${event.label}${who}`;
+}
+
+function togglePlayback() {
+  if (state.playing) {
+    stopPlayback();
+    renderTimeline();
+    return;
+  }
+  if (!state.timeline.length) return;
+  state.playing = true;
+  if (state.cursor < 0 || state.cursor >= state.timeline.length - 1) state.cursor = 0;
+  renderTimeline();
+  refresh({keepTimeline: true});
+  state.playTimer = setInterval(() => {
+    if (state.cursor >= state.timeline.length - 1) {
+      stopPlayback();
+      renderTimeline();
+      return;
+    }
+    state.cursor += 1;
+    refresh({keepTimeline: true});
+  }, 900);
+}
+
+function stopPlayback() {
+  state.playing = false;
+  if (state.playTimer) {
+    clearInterval(state.playTimer);
+    state.playTimer = null;
+  }
 }
 
 function renderSummary(summary) {
@@ -297,9 +391,12 @@ function renderActions(actions, emptyText) {
   els.details.innerHTML = `<div class="activity">${actions.map(actionCard).join("")}</div>`;
 }
 
-function renderResourceDetails(data) {
+async function renderResourceDetails(data) {
   const actions = data.actions || [];
-  const history = data.history || [];
+  const asOf = state.cursor >= 0 && state.timeline[state.cursor]
+    ? state.timeline[state.cursor].time
+    : "";
+  const history = (data.history || []).filter((item) => !asOf || item.capturedAt <= asOf);
   const actionHtml = actions.length
     ? `<div class="activity">${actions.map(actionCard).join("")}</div>`
     : `<p class="muted">Nobody touched this resource in the selected range.</p>`;
@@ -309,9 +406,59 @@ function renderResourceDetails(data) {
           <h3>${escapeHtml(item.capturedAt)}</h3>
           <div class="meta">${escapeHtml(item.status)}</div>
           <div class="meta">${escapeHtml(summarizeSnapshot(item.snapshot))}</div>
+          <div class="meta">${escapeHtml(summarizeChanges(item.changes))}</div>
         </div>`).join("")}</div>`
     : `<div class="history"><p class="muted">No Config history recorded for this resource.</p></div>`;
-  els.details.innerHTML = actionHtml + historyHtml;
+  els.details.innerHTML = actionHtml + historyHtml + `<div class="diff" id="diff-panel"><p class="muted">Loading configuration diff…</p></div>`;
+  await renderDiff(history);
+}
+
+async function renderDiff(history) {
+  const panel = document.getElementById("diff-panel");
+  if (!panel) return;
+  if (history.length < 1) {
+    panel.innerHTML = `<p class="muted">No snapshots to compare.</p>`;
+    return;
+  }
+  if (!state.diffAfter || !history.some((item) => item.id === state.diffAfter) || asOfChanged(history)) {
+    state.diffAfter = history[history.length - 1].id;
+    state.diffBefore = history.length > 1 ? history[history.length - 2].id : "";
+  }
+  const params = new URLSearchParams({
+    resource: els.resource.value,
+    before: state.diffBefore,
+    after: state.diffAfter,
+  });
+  const data = await getJson(`/api/diff?${params}`);
+  const options = history.map((item) => (
+    `<option value="${escapeHtml(item.id)}">${escapeHtml(item.capturedAt)}</option>`
+  )).join("");
+  const rows = (data.changes || []).map((change) => `
+    <tr>
+      <td class="${escapeHtml(change.change)}">${escapeHtml(change.path)}</td>
+      <td>${escapeHtml(formatValue(change.before))}</td>
+      <td>${escapeHtml(formatValue(change.after))}</td>
+    </tr>`).join("") || `<tr><td colspan="3" class="muted">No configuration fields changed.</td></tr>`;
+  panel.innerHTML = `
+    <h2>Configuration diff</h2>
+    <label>Before<select id="diff-before"><option value="">Start</option>${options}</select></label>
+    <label>After<select id="diff-after">${options}</select></label>
+    <table>
+      <thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+  const beforeSelect = document.getElementById("diff-before");
+  const afterSelect = document.getElementById("diff-after");
+  beforeSelect.value = state.diffBefore;
+  afterSelect.value = state.diffAfter;
+  beforeSelect.addEventListener("change", () => {
+    state.diffBefore = beforeSelect.value;
+    renderDiff(history);
+  });
+  afterSelect.addEventListener("change", () => {
+    state.diffAfter = afterSelect.value;
+    renderDiff(history);
+  });
 }
 
 function actionCard(action) {
@@ -344,6 +491,10 @@ function focusNode(id, kind) {
   document.querySelectorAll(".question").forEach((item) => {
     item.classList.toggle("active", item.dataset.question === state.question);
   });
+  stopPlayback();
+  state.cursor = -1;
+  state.diffBefore = "";
+  state.diffAfter = "";
   refresh();
 }
 
@@ -353,10 +504,18 @@ function fillSelect(select, items, placeholder) {
   )).join("");
 }
 
-function currentRange() {
+function filterRange() {
   const params = new URLSearchParams();
   if (els.start.value) params.set("start", fromLocalInput(els.start.value));
   if (els.end.value) params.set("end", fromLocalInput(els.end.value, true));
+  return params.toString();
+}
+
+function currentRange() {
+  const params = new URLSearchParams(filterRange());
+  if (state.cursor >= 0 && state.timeline[state.cursor]) {
+    params.set("end", state.timeline[state.cursor].time);
+  }
   return params.toString();
 }
 
@@ -371,6 +530,31 @@ function nodeColor(node) {
 function shortLabel(value, limit = 18) {
   const text = String(value || "");
   return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+}
+
+function asOfChanged(history) {
+  if (state.cursor < 0 || !history.length) return false;
+  return state.diffAfter !== history[history.length - 1].id;
+}
+
+function summarizeChanges(changes) {
+  if (!changes || !changes.length) return "No configuration change from the previous snapshot.";
+  return changes.map((change) => `${change.change} ${change.path}`).join("; ");
+}
+
+function formatValue(value) {
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "string") return value;
+  if (Array.isArray(value) && value.length && value[0] && value[0].fromPort !== undefined) {
+    return value.map((rule) => {
+      const ports = rule.fromPort === rule.toPort
+        ? `port ${rule.fromPort}`
+        : `ports ${rule.fromPort}-${rule.toPort}`;
+      const sources = (rule.ipRanges || []).join(", ") || "unspecified";
+      return `${ports} from ${sources}`;
+    }).join("; ");
+  }
+  return JSON.stringify(value);
 }
 
 function summarizeSnapshot(snapshot) {

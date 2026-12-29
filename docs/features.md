@@ -41,3 +41,30 @@ adds DynamoDB and Lambda reads only while you use the viewer. It does not
 add an always-on resource.
 
 ![Importing a synthetic CloudTrail file and Config snapshot](images/import-logs.png)
+
+## Change history
+
+A resource view now compares Config snapshots and shows what changed.
+The security group sample opens SSH to the world, then closes it again.
+The diff lists the field, the previous value, and the new value.
+
+The timeline under the graph covers the selected time window. Drag the
+slider to stop at a moment, or press **Play** to step through the changes.
+On a resource view, the timeline includes that resource's actions and
+Config snapshots. Elsewhere it follows the recorded actions.
+
+### Use it
+
+1. Start the demo and open **Who touched a resource**.
+2. Leave the resource set to `web-sg`.
+3. Read the configuration diff in the details panel. Choose another pair
+   of snapshots if you want a different comparison.
+4. Move the timeline slider, or press **Play**, to see the graph and
+   history as of that moment.
+
+Diffs are computed from snapshots already stored with the resource. The
+timeline reads the same action records as the other views, plus the
+focused resource's history. It does not add a table or an always-on
+service.
+
+![Security group history with a before-and-after diff and timeline](images/change-history.png)

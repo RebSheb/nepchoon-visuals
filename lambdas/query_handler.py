@@ -43,6 +43,15 @@ def handler(event, context):
         ),
         "/api/questions/sensitive": lambda: query.sensitive_changes(store, start, end),
         "/api/history": lambda: query.resource_history(store, params.get("resource") or ""),
+        "/api/diff": lambda: query.snapshot_diff(
+            store,
+            params.get("resource") or "",
+            params.get("before") or "",
+            params.get("after") or "",
+        ),
+        "/api/timeline": lambda: query.timeline(
+            store, start, end, params.get("resource") or ""
+        ),
     }
     if path not in routes:
         return _response(404, {"error": f"unknown path {path}"})

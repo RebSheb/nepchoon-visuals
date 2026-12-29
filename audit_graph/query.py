@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from audit_graph.diff import annotate_history, diff_snapshots
 from audit_graph.resources import is_sensitive_resource
 from audit_graph.store import GraphStore
 
@@ -85,7 +86,7 @@ def resource_activity(
         "resource": _public_node(resource) if resource else None,
         "principals": list(principals.values()),
         "actions": actions,
-        "history": store.list_versions(resource["id"]) if resource else [],
+        "history": annotate_history(store.list_versions(resource["id"])) if resource else [],
         "graph": neighborhood(store, resource["id"], start, end) if resource else _empty_graph(),
     }
 
@@ -279,7 +280,109 @@ def resource_history(store: GraphStore, resource_id: str) -> dict[str, Any]:
     resource = _resolve_node(store, resource_id)
     if not resource:
         return {"resource": None, "history": []}
-    return {"resource": _public_node(resource), "history": store.list_versions(resource["id"])}
+    return {
+        "resource": _public_node(resource),
+        "history": annotate_history(store.list_versions(resource["id"])),
+    }
+
+
+def snapshot_diff(
+    store: GraphStore,
+    resource_id: str,
+    before_id: str = "",
+    after_id: str = "",
+) -> dict[str, Any]:
+    """Diff two stored snapshots of one resource. Defaults to the latest pair."""
+    history = resource_history(store, resource_id)
+    versions = history["history"]
+    if not versions:
+        return {**history, "before": None, "after": None, "changes": []}
+
+    after = _pick_version(versions, after_id) or versions[-1]
+    before = _pick_version(versions, before_id)
+    if before is None:
+        index = versions.index(after)
+        before = versions[index - 1] if index > 0 else None
+    return {
+        "resource": history["resource"],
+        "history": versions,
+        "before": before,
+        "after": after,
+        "changes": diff_snapshots(
+            before["snapshot"] if before else None,
+            after["snapshot"] if after else None,
+        ),
+    }
+
+
+def timeline(
+    store: GraphStore,
+    start: str = "",
+    end: str = "",
+    resource_id: str = "",
+) -> dict[str, Any]:
+    """Ordered actions, plus Config snapshots for one resource when asked.
+
+    Actions are already listed for the overview. Config snapshots are read
+    only for the focused resource, so a timeline does not scan every version.
+    """
+    events: list[dict[str, Any]] = []
+    resource = _resolve_node(store, resource_id) if resource_id else None
+    for action in store.list_nodes("Action"):
+        event_time = action["props"].get("eventTime") or ""
+        if not _in_range(event_time, start, end):
+            continue
+        if resource:
+            touched = {
+                edge["dst"] for edge in store.edges_from(action["id"], "ACTED_ON")
+            }
+            if resource["id"] not in touched:
+                continue
+        view = _action_view(store, action)
+        events.append(
+            {
+                "time": event_time,
+                "kind": "action",
+                "id": action["id"],
+                "label": view.get("eventName") or action["label"],
+                "principal": (view.get("principal") or {}).get("label") or "",
+                "outcome": view.get("outcome") or "",
+                "resources": [item["label"] for item in view.get("resources") or []],
+            }
+        )
+
+    if resource:
+        for version in annotate_history(store.list_versions(resource["id"])):
+            captured = version.get("capturedAt") or ""
+            if not _in_range(captured, start, end):
+                continue
+            events.append(
+                {
+                    "time": captured,
+                    "kind": "config",
+                    "id": version.get("id") or "",
+                    "label": resource["label"],
+                    "status": version.get("status") or "",
+                    "changes": version.get("changes") or [],
+                }
+            )
+
+    events.sort(key=lambda item: (item.get("time") or "", item.get("kind") or ""))
+    truncated = len(events) > 200
+    return {
+        "events": events[:200],
+        "truncated": truncated,
+        "resource": _public_node(resource) if resource else None,
+    }
+
+
+def _pick_version(versions: list[dict[str, Any]], version_id: str) -> dict[str, Any] | None:
+    if not version_id:
+        return None
+    for item in versions:
+        if item.get("id") == version_id or item.get("capturedAt") == version_id:
+            return item
+    return None
 
 
 def _action_view(store: GraphStore, action: dict[str, Any]) -> dict[str, Any]:
