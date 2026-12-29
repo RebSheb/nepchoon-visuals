@@ -5,7 +5,7 @@ from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from audit_graph.ask import ALLOWED_TOOLS, completions_url
+from audit_graph.ask import ALLOWED_TOOLS, _select_citations, completions_url
 from audit_graph.demo_server import serve
 from audit_graph.ingest import ingest_path
 from audit_graph.store import SqliteStore
@@ -129,6 +129,31 @@ def test_viewer_escapes_model_output():
     assert ".controls textarea::placeholder" in css
 
 
+def test_citations_prefer_records_named_in_the_answer():
+    citations = [
+        {
+            "kind": "finding",
+            "id": "delete",
+            "label": "DeleteVolume by bob",
+            "terms": ["DeleteVolume", "Delete", "Volume", "bob"],
+            "view": {"question": "unusual"},
+        },
+        {
+            "kind": "finding",
+            "id": "stop",
+            "label": "StopLogging by bob",
+            "terms": ["StopLogging", "Stop", "Logging", "bob", "CloudTrail"],
+            "view": {"question": "unusual"},
+        },
+    ]
+    selected = _select_citations(
+        "bob stopped CloudTrail logging from a new source IP.",
+        citations,
+    )
+    assert [item["id"] for item in selected] == ["stop"]
+    assert "terms" not in selected[0]
+
+
 def test_completions_url_accepts_common_local_bases():
     assert (
         completions_url("http://127.0.0.1:11434")
@@ -202,6 +227,8 @@ def test_ask_uses_read_only_tools_and_returns_citations():
         assert "bob" in payload["answer"]
         assert payload["citations"]
         assert any(item["view"]["question"] == "unusual" for item in payload["citations"])
+        assert any("StopLogging" in (item.get("label") or "") for item in payload["citations"])
+        assert not any("DeleteVolume" in (item.get("label") or "") for item in payload["citations"])
         assert payload["toolCalls"] == 1
 
         first = _MockModel.requests[0]["body"]

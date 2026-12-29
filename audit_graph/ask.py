@@ -9,6 +9,7 @@ an arbitrary query.
 from __future__ import annotations
 
 import json
+import re
 import socket
 import threading
 import time
@@ -27,6 +28,23 @@ MAX_QUESTION_CHARS = 2000
 MAX_TOOL_CALLS = 6
 MAX_TOOL_RESULT_CHARS = 8000
 MAX_CITATIONS = 12
+MAX_COLLECTED_CITATIONS = 80
+CITATION_STOPWORDS = {
+    "this",
+    "that",
+    "with",
+    "from",
+    "were",
+    "have",
+    "call",
+    "made",
+    "used",
+    "the",
+    "and",
+    "for",
+    "was",
+    "are",
+}
 MAX_MODEL_RESPONSE_BYTES = 1024 * 1024
 DEFAULT_TIMEOUT_SECONDS = 60.0
 ASK_LOCK = threading.Lock()
@@ -333,7 +351,7 @@ def _run_ask(
                 raise AskError("the local model returned an empty answer")
             return {
                 "answer": content,
-                "citations": citations[:MAX_CITATIONS],
+                "citations": _select_citations(content, citations),
                 "model": config.model,
                 "toolCalls": tool_calls_used,
             }
@@ -405,13 +423,13 @@ def _execute_tool(
             payload = backend.query("/api/principals")
             principals = [_compact_node(item) for item in payload.get("principals") or []]
             return {"principals": principals[:40]}, [
-                _citation_node(item, "principal") for item in principals[:MAX_CITATIONS]
+                _citation_node(item, "principal") for item in principals
             ]
         if name == "list_resources":
             payload = backend.query("/api/resources")
             resources = [_compact_node(item) for item in payload.get("resources") or []]
             return {"resources": resources[:40]}, [
-                _citation_node(item, "resource") for item in resources[:MAX_CITATIONS]
+                _citation_node(item, "resource") for item in resources
             ]
         if name == "principal_activity":
             principal = _resolve_named(backend, "principal", str(args.get("principal") or ""))
@@ -801,11 +819,19 @@ def _citation_node(
             view = {"question": "principal", "principal": node_id}
         else:
             view = {"question": "resource", "resource": node_id}
+    props = item.get("props") or {}
     return {
         "kind": kind,
         "id": node_id,
         "label": item.get("label") or node_id,
         "view": view,
+        "terms": _citation_terms(
+            item.get("label"),
+            node_id,
+            props.get("resourceId"),
+            props.get("arn"),
+            props.get("name"),
+        ),
     }
 
 
@@ -822,6 +848,14 @@ def _citations_from_actions(
                 "label": f"{action.get('eventName') or 'action'} by {principal.get('label') or 'unknown'}",
                 "time": action.get("eventTime") or "",
                 "view": view,
+                "terms": _citation_terms(
+                    action.get("eventName"),
+                    principal.get("label"),
+                    action.get("eventTime"),
+                    action.get("sourceIPAddress"),
+                    action.get("eventId"),
+                    *[item.get("label") for item in action.get("resources") or []],
+                ),
             }
         )
     return citations
@@ -831,6 +865,7 @@ def _citations_from_findings(findings: list[dict[str, Any]]) -> list[dict[str, A
     citations = []
     for finding in findings:
         principal = finding.get("principal") or {}
+        resources = finding.get("resources") or []
         citations.append(
             {
                 "kind": "finding",
@@ -839,6 +874,17 @@ def _citations_from_findings(findings: list[dict[str, Any]]) -> list[dict[str, A
                 "time": finding.get("eventTime") or "",
                 "reason": finding.get("reason") or "",
                 "view": {"question": "unusual"},
+                "terms": _citation_terms(
+                    finding.get("eventName"),
+                    principal.get("label"),
+                    finding.get("eventTime"),
+                    finding.get("sourceIPAddress"),
+                    finding.get("reason"),
+                    *[
+                        item.get("label") if isinstance(item, dict) else item
+                        for item in resources
+                    ],
+                ),
             }
         )
     return citations
@@ -854,6 +900,7 @@ def _citations_from_history(payload: dict[str, Any], resource_id: str) -> list[d
                 "label": f"Config snapshot {item.get('capturedAt') or ''}".strip(),
                 "time": item.get("capturedAt") or "",
                 "view": {"question": "resource", "resource": resource_id},
+                "terms": _citation_terms(item.get("capturedAt"), resource_id, "snapshot"),
             }
         )
     return citations
@@ -871,6 +918,12 @@ def _citations_from_timeline(
                 "label": item.get("label") or "event",
                 "time": item.get("time") or "",
                 "view": view,
+                "terms": _citation_terms(
+                    item.get("label"),
+                    item.get("principal"),
+                    item.get("time"),
+                    *(item.get("resources") or []),
+                ),
             }
         )
     return citations
@@ -884,5 +937,48 @@ def _extend_citations(target: list[dict[str, Any]], extra: list[dict[str, Any]])
             continue
         seen.add(key)
         target.append(item)
-        if len(target) >= MAX_CITATIONS:
+        if len(target) >= MAX_COLLECTED_CITATIONS:
             return
+
+
+def _citation_terms(*values: Any) -> list[str]:
+    terms: list[str] = []
+    seen = set()
+    for value in values:
+        text = str(value or "").strip()
+        if not text:
+            continue
+        for piece in [text, *re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d[\d.:-]*", text)]:
+            lowered = piece.lower()
+            if len(piece) < 3 or lowered in seen or lowered in CITATION_STOPWORDS:
+                continue
+            seen.add(lowered)
+            terms.append(piece)
+    return terms
+
+
+def _citation_score(answer: str, citation: dict[str, Any]) -> int:
+    haystack = answer.lower()
+    score = 0
+    for term in citation.get("terms") or []:
+        lowered = str(term).lower()
+        if lowered and lowered in haystack:
+            score += 3 if len(term) >= 8 or any(char.isdigit() for char in term) else 1
+    return score
+
+
+def _select_citations(answer: str, citations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    ranked = []
+    for citation in citations:
+        score = _citation_score(answer, citation)
+        if score:
+            ranked.append((score, citation))
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    strong = [item for item in ranked if item[0] >= 2]
+    chosen = strong or ranked
+    selected = []
+    for _score, citation in chosen[:MAX_CITATIONS]:
+        public = dict(citation)
+        public.pop("terms", None)
+        selected.append(public)
+    return selected
