@@ -124,6 +124,9 @@ def test_viewer_escapes_model_output():
     html = (ROOT / "viewer" / "index.html").read_text()
     assert 'id="ask-panel"' in html
     assert 'id="ask-question"' in html
+    css = (ROOT / "viewer" / "styles.css").read_text()
+    assert "textarea { font: inherit; color: inherit; }" in css
+    assert ".controls textarea::placeholder" in css
 
 
 def test_completions_url_accepts_common_local_bases():
