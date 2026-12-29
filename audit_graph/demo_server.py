@@ -131,6 +131,17 @@ class AuditRequestHandler(SimpleHTTPRequestHandler):
             return query.timeline(
                 store, start, end, _first(params, "resource")
             )
+        if path == "/api/impact":
+            from audit_graph.impact import impact_view
+
+            focus = _first(params, "focus") or _first(params, "resource") or _first(params, "principal")
+            return impact_view(
+                store,
+                focus,
+                _first(params, "depth") or 2,
+                start,
+                end,
+            )
         return {"error": f"unknown path {path}"}
 
     def _write_json(self, status: int, payload: Any) -> None:

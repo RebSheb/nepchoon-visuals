@@ -22,6 +22,8 @@ const els = {
   graphNote: document.getElementById("graph-note"),
   detailTitle: document.getElementById("detail-title"),
   detailNote: document.getElementById("detail-note"),
+  impactFocus: document.getElementById("impact-focus"),
+  impactDepth: document.getElementById("impact-depth"),
 };
 
 document.querySelectorAll(".question").forEach((button) => {
@@ -53,14 +55,28 @@ els.principal.addEventListener("change", () => {
     refresh();
   }
 });
+
 els.resource.addEventListener("change", () => {
-  if (state.question === "resource") {
+  if (state.question === "resource" || (state.question === "impact" && els.impactFocus.value === "resource")) {
     stopPlayback();
     state.cursor = -1;
     state.diffBefore = "";
     state.diffAfter = "";
     refresh();
   }
+});
+els.principal.addEventListener("change", () => {
+  if (state.question === "impact" && els.impactFocus.value === "principal") {
+    stopPlayback();
+    state.cursor = -1;
+    refresh();
+  }
+});
+els.impactFocus.addEventListener("change", () => {
+  if (state.question === "impact") refresh();
+});
+els.impactDepth.addEventListener("change", () => {
+  if (state.question === "impact") refresh();
 });
 
 init();
@@ -169,6 +185,19 @@ async function refresh(options = {}) {
     els.detailNote.textContent = "Diffs compare Config snapshots. The timeline can stop at any change.";
     renderGraph(data.graph);
     await renderResourceDetails(data);
+    return;
+  }
+  if (state.question === "impact") {
+    const focus = els.impactFocus.value === "principal" ? els.principal.value : els.resource.value;
+    const data = await getJson(`/api/impact?focus=${encodeURIComponent(focus)}&depth=${encodeURIComponent(els.impactDepth.value)}&${range}`);
+    els.graphTitle.textContent = data.focus ? `Impact of ${data.focus.label}` : "Impact";
+    els.graphNote.textContent = `Walk limited to ${data.depth} hop${data.depth === 1 ? "" : "s"} so the graph stays readable.`;
+    els.detailTitle.textContent = "Depends on, and reachable from, this selection";
+    els.detailNote.textContent = data.graph?.truncated
+      ? "The walk stopped at the node limit."
+      : "Each hop is a direct lookup, not a full graph scan.";
+    renderGraph(data.graph);
+    renderImpact(data);
     return;
   }
   const data = await getJson(`/api/questions/sensitive?${range}`);
@@ -314,6 +343,14 @@ function renderGraph(graph) {
 }
 
 function columnize(nodes, mode, edges) {
+  if (mode === "impact") {
+    const depths = [...new Set(nodes.map((node) => node.depth || 0))].sort((a, b) => a - b);
+    return depths.map((depth) => ({
+      title: depth === 0 ? "FOCUS" : `HOP ${depth}`,
+      nodes: nodes.filter((node) => (node.depth || 0) === depth)
+        .sort((a, b) => a.label.localeCompare(b.label)),
+    })).filter((column) => column.nodes.length);
+  }
   const principals = nodes.filter((node) => node.kind === "Principal")
     .sort((a, b) => a.label.localeCompare(b.label));
   const actions = orderActions(nodes.filter((node) => node.kind === "Action"), principals, edges || []);
@@ -381,6 +418,23 @@ function orderActions(actions, principals, edges) {
     if (rankDiff) return rankDiff;
     return String(a.subtitle || "").localeCompare(String(b.subtitle || ""));
   });
+}
+
+function renderImpact(data) {
+  const sections = [
+    ["Depends on this", data.dependsOn || [], "Nothing recorded depends on this selection."],
+    ["Reachable from this", data.reachable || [], "No further resources are reachable in this depth."],
+    ["Principals who touched it", data.principals || [], "No principal touched this selection in the range."],
+  ];
+  els.details.innerHTML = sections.map(([title, items, empty]) => `
+    <div class="history">
+      <h2>${escapeHtml(title)}</h2>
+      ${items.length ? items.map((item) => `
+        <div class="card">
+          <h3>${escapeHtml(item.label)}</h3>
+          <div class="meta">${escapeHtml(item.props.resourceType || item.props.type || item.kind)}</div>
+        </div>`).join("") : `<p class="muted">${empty}</p>`}
+    </div>`).join("");
 }
 
 function renderActions(actions, emptyText) {
