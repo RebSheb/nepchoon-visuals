@@ -7,6 +7,7 @@ from pathlib import Path
 
 from audit_graph.ask import (
     ALLOWED_TOOLS,
+    AskConfig,
     _clip_json,
     _select_citations,
     _strip_think,
@@ -134,6 +135,14 @@ def test_viewer_escapes_model_output():
     css = (ROOT / "viewer" / "styles.css").read_text()
     assert "textarea { font: inherit; color: inherit; }" in css
     assert ".controls textarea::placeholder" in css
+
+
+def test_ask_timeout_is_configurable_and_defaults_high_enough_for_reload():
+    assert AskConfig().timeout == 180
+    assert AskConfig(timeout=45).timeout == 45
+    source = (ROOT / "demo.py").read_text()
+    assert 'ASK_TIMEOUT", "180"' in source
+    assert "--ask-timeout" in source
 
 
 def test_think_blocks_are_removed_from_answers():

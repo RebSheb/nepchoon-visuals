@@ -46,7 +46,7 @@ CITATION_STOPWORDS = {
     "are",
 }
 MAX_MODEL_RESPONSE_BYTES = 1024 * 1024
-DEFAULT_TIMEOUT_SECONDS = 60.0
+DEFAULT_TIMEOUT_SECONDS = 180.0
 ASK_LOCK = threading.Lock()
 THINK_BLOCK = re.compile(r"<think\b[^>]*>.*?</think>", re.IGNORECASE | re.DOTALL)
 THINK_TAG = re.compile(r"</?think\b[^>]*>", re.IGNORECASE)

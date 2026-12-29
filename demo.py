@@ -57,8 +57,8 @@ def main() -> None:
     parser.add_argument(
         "--ask-timeout",
         type=float,
-        default=float(os.environ.get("ASK_TIMEOUT", "60")),
-        help="Seconds to wait for one local model response",
+        default=float(os.environ.get("ASK_TIMEOUT", "180")),
+        help="Seconds to wait for one local model response, including a cold reload",
     )
     args = parser.parse_args()
     ask_kwargs = {

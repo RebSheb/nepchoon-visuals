@@ -355,7 +355,7 @@ def serve(
     ask_base_url: str = "",
     ask_model: str = "",
     ask_api_key: str = "",
-    ask_timeout: float = 60.0,
+    ask_timeout: float = 180.0,
 ) -> ThreadingHTTPServer:
     AuditRequestHandler.store = store
     AuditRequestHandler.aws_query_url = aws_query_url
