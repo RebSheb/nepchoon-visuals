@@ -80,6 +80,11 @@
         <p id="graph-note">Principals are linked to the resources they changed. Open a question to see the actions in between.</p>
       </div>
       <div id="graph" class="graph" aria-label="Audit graph"></div>
+      <div class="timeline" id="timeline">
+        <button id="timeline-play" class="primary" type="button">Play</button>
+        <input id="timeline-slider" type="range" min="0" max="0" value="0" aria-label="Timeline">
+        <p class="muted" id="timeline-label">The full selected time window is shown.</p>
+      </div>
     </section>
 
     <aside class="panel details">
