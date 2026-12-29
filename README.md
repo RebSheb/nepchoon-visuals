@@ -37,6 +37,7 @@ Useful views:
 - Everything a principal did
 - Who touched a resource, plus Config history
 - Recent changes to security groups, IAM, and S3 buckets
+- Import extra CloudTrail or Config files from disk
 
 ![Overview of the synthetic audit graph](docs/images/overview.png)
 
@@ -47,7 +48,14 @@ Useful views:
 ![Security-sensitive changes in the sample account](docs/images/sensitive-changes.png)
 
 Sample data lives in `sample_data/`. Account `111122223333` and the
-resource IDs are invented.
+resource IDs are invented. Feature write-ups and screenshots are in
+[docs/features.md](docs/features.md).
+
+## Features
+
+- [Import real logs](docs/features.md#import-real-logs): load local
+  CloudTrail and Config files, including gzip, or read a deployed stack
+  through the IAM-authenticated query URL.
 
 ## What the graph stores
 
@@ -91,8 +99,9 @@ The stack creates:
 - A scoped AWS Config recorder for EC2, VPC, security groups, S3, RDS,
   Lambda, and IAM
 
-The query function URL requires AWS IAM authentication. The interactive
-viewer in this milestone is the local demo.
+The query function URL requires AWS IAM authentication and accepts GET
+only. The local viewer can call that URL with your AWS credentials; see
+[Import real logs](docs/features.md#import-real-logs).
 
 ## Teardown
 
@@ -135,6 +144,7 @@ configuration items, or $6.
 | Item | Monthly |
 | --- | --- |
 | DynamoDB requests and storage for a small account | under $1 |
+| Extra DynamoDB and Lambda reads while the viewer queries a deployed stack | cents, only while in use |
 | Lambda, SQS, S3, function URL | under $2 |
 | CloudTrail management events on the first trail | $0 |
 | CloudWatch Logs without payload dumps | under $1 |

@@ -27,6 +27,7 @@ document.querySelectorAll(".question").forEach((button) => {
   });
 });
 document.getElementById("apply").addEventListener("click", refresh);
+document.getElementById("import").addEventListener("click", importLogs);
 els.principal.addEventListener("change", () => {
   if (state.question === "principal") refresh();
 });
@@ -37,6 +38,12 @@ els.resource.addEventListener("change", () => {
 init();
 
 async function init() {
+  const source = await getJson("/api/source");
+  if (source.mode === "aws") {
+    document.getElementById("import-panel").hidden = true;
+    document.getElementById("source-note").textContent =
+      "Reading the deployed stack through the IAM-authenticated query endpoint. This view is read-only.";
+  }
   const [summary, principals, resources] = await Promise.all([
     getJson("/api/summary"),
     getJson("/api/principals"),
@@ -55,6 +62,47 @@ async function init() {
   if (preferredResource) els.resource.value = preferredResource.id;
   document.querySelector('.question[data-question="overview"]').classList.add("active");
   refresh();
+}
+
+async function importLogs() {
+  const path = document.getElementById("import-path").value.trim();
+  const fileInput = document.getElementById("import-files");
+  const status = document.getElementById("import-status");
+  const files = [];
+  for (const file of fileInput.files || []) {
+    files.push({name: file.name, content: await fileToBase64(file)});
+  }
+  if (!path && !files.length) {
+    status.textContent = "Enter a file or folder path, or choose files.";
+    return;
+  }
+  status.textContent = "Importing…";
+  const response = await fetch("/api/import", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({path, files}),
+  });
+  const payload = await response.json();
+  if (payload.error) {
+    status.textContent = payload.error;
+    return;
+  }
+  const counts = payload.counts || {};
+  status.textContent = `Imported ${payload.imported}: ${counts.stored || 0} stored, ${counts.duplicate || 0} duplicates, ${counts.skipped || 0} skipped.`;
+  fileInput.value = "";
+  await init();
+}
+
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result || "");
+      resolve(result.includes(",") ? result.split(",", 2)[1] : result);
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
 }
 
 async function refresh() {
@@ -350,7 +398,11 @@ function fromLocalInput(value, endOfMinute = false) {
 
 async function getJson(url) {
   const response = await fetch(url);
-  return response.json();
+  const payload = await response.json();
+  if (!response.ok) {
+    throw new Error(payload.error || `Request failed: ${response.status}`);
+  }
+  return payload;
 }
 
 function escapeHtml(value) {

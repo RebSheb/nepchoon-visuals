@@ -2,22 +2,29 @@
 
 from __future__ import annotations
 
+import base64
 import json
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import threading
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from audit_graph import query
+from audit_graph.aws_query import AwsQueryError, fetch_query
+from audit_graph.ingest import ingest_log_bytes, ingest_path
 from audit_graph.store import GraphStore
 
 VIEWER_DIR = Path(__file__).resolve().parents[1] / "viewer"
+MAX_IMPORT_BYTES = 20 * 1024 * 1024
 
 
 class AuditRequestHandler(SimpleHTTPRequestHandler):
-    store: GraphStore
+    store: GraphStore | None = None
     store_lock = threading.Lock()
+    aws_query_url = ""
+    aws_region = ""
+    include_read_only = False
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(VIEWER_DIR), **kwargs)
@@ -25,35 +32,73 @@ class AuditRequestHandler(SimpleHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         if parsed.path.startswith("/api/"):
-            self._handle_api(parsed.path, parse_qs(parsed.query))
+            self._handle_api("GET", parsed.path, parse_qs(parsed.query), b"")
             return
         if parsed.path in ("", "/"):
             self.path = "/index.html"
         super().do_GET()
 
+    def do_POST(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length else b""
+        if parsed.path.startswith("/api/"):
+            self._handle_api("POST", parsed.path, parse_qs(parsed.query), body)
+            return
+        self._write_json(404, {"error": "not found"})
+
     def log_message(self, format: str, *args: Any) -> None:
         return
 
-    def _handle_api(self, path: str, params: dict[str, list[str]]) -> None:
+    def _handle_api(
+        self, method: str, path: str, params: dict[str, list[str]], body: bytes
+    ) -> None:
+        try:
+            if self.aws_query_url:
+                if path == "/api/source" and method == "GET":
+                    self._write_json(
+                        200,
+                        {
+                            "mode": "aws",
+                            "readOnly": True,
+                            "queryUrl": self.aws_query_url,
+                        },
+                    )
+                    return
+                if method != "GET":
+                    self._write_json(405, {"error": "deployed stack access is read-only"})
+                    return
+                payload = fetch_query(
+                    self.aws_query_url,
+                    path,
+                    {key: _first(params, key) for key in params},
+                    region=self.aws_region,
+                )
+                self._write_json(200, payload)
+                return
+
+            with self.store_lock:
+                payload = self._route_local(method, path, params, body)
+            self._write_json(200, payload)
+        except AwsQueryError as exc:
+            self._write_json(502, {"error": str(exc)})
+        except Exception as exc:
+            self._write_json(500, {"error": str(exc)})
+
+    def _route_local(
+        self, method: str, path: str, params: dict[str, list[str]], body: bytes
+    ) -> Any:
+        store = self.store
+        if store is None:
+            return {"error": "no local graph is loaded"}
         start = _first(params, "start")
         end = _first(params, "end")
-        try:
-            with self.store_lock:
-                payload = self._route(path, params, start, end)
-            status = 200
-        except Exception as exc:
-            payload = {"error": str(exc)}
-            status = 500
-        body = json.dumps(payload, default=str).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def _route(self, path: str, params: dict[str, list[str]], start: str, end: str) -> Any:
-        store = self.store
+        if method == "POST" and path == "/api/import":
+            return _import_local(store, body, self.include_read_only)
+        if method != "GET":
+            return {"error": "unsupported method"}
+        if path == "/api/source":
+            return {"mode": "local", "readOnly": False}
         if path == "/api/summary":
             return query.summary(store)
         if path == "/api/principals":
@@ -77,11 +122,78 @@ class AuditRequestHandler(SimpleHTTPRequestHandler):
             return query.resource_history(store, _first(params, "resource"))
         return {"error": f"unknown path {path}"}
 
+    def _write_json(self, status: int, payload: Any) -> None:
+        body = json.dumps(payload, default=str).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
 
-def serve(store: GraphStore, host: str = "127.0.0.1", port: int = 8080) -> ThreadingHTTPServer:
+
+def serve(
+    store: GraphStore | None,
+    host: str = "127.0.0.1",
+    port: int = 8080,
+    aws_query_url: str = "",
+    aws_region: str = "",
+    include_read_only: bool = False,
+) -> ThreadingHTTPServer:
     AuditRequestHandler.store = store
-    server = ThreadingHTTPServer((host, port), AuditRequestHandler)
-    return server
+    AuditRequestHandler.aws_query_url = aws_query_url
+    AuditRequestHandler.aws_region = aws_region
+    AuditRequestHandler.include_read_only = include_read_only
+    return ThreadingHTTPServer((host, port), AuditRequestHandler)
+
+
+def _import_local(store: GraphStore, body: bytes, include_read_only: bool) -> dict[str, Any]:
+    if len(body) > MAX_IMPORT_BYTES:
+        return {"error": "import request is too large"}
+    try:
+        payload = json.loads(body.decode("utf-8") or "{}")
+    except json.JSONDecodeError:
+        return {"error": "import request must be JSON"}
+
+    counts = {"stored": 0, "duplicate": 0, "skipped": 0, "malformed": 0}
+    imported: list[str] = []
+
+    raw_path = (payload.get("path") or "").strip()
+    if raw_path:
+        path = Path(raw_path).expanduser()
+        if not path.exists():
+            return {"error": f"path not found: {path}"}
+        _merge_counts(counts, ingest_path(store, path, include_read_only=include_read_only))
+        imported.append(str(path))
+
+    for item in payload.get("files") or []:
+        if not isinstance(item, dict):
+            counts["malformed"] += 1
+            continue
+        name = str(item.get("name") or "upload.json")
+        try:
+            data = base64.b64decode(item.get("content") or "", validate=False)
+        except (ValueError, TypeError):
+            counts["malformed"] += 1
+            continue
+        _merge_counts(
+            counts,
+            ingest_log_bytes(store, data, include_read_only=include_read_only),
+        )
+        imported.append(name)
+
+    if not imported:
+        return {"error": "path or files are required"}
+    return {
+        "imported": ", ".join(imported),
+        "counts": counts,
+        "summary": query.summary(store),
+    }
+
+
+def _merge_counts(target: dict[str, int], extra: dict[str, int]) -> None:
+    for key, value in extra.items():
+        target[key] = target.get(key, 0) + value
 
 
 def _first(params: dict[str, list[str]], key: str) -> str:

@@ -61,6 +61,8 @@ def main() -> None:
     )
     (OUT / "notifications" / "malformed.json").write_text("{not-json\n")
 
+    write_import_example()
+
     for index, item in enumerate(build_config_items(), start=1):
         (config_dir / f"{index:02d}-{item['resourceType'].split('::')[-1]}.json").write_text(
             json.dumps(
@@ -621,6 +623,61 @@ def config_item(
         "relationships": relationships,
         "tags": {"Environment": "synthetic-demo"},
     }
+
+
+def write_import_example() -> None:
+    """Optional logs the viewer can import after the default sample load."""
+    folder = OUT / "import-example"
+    folder.mkdir(parents=True, exist_ok=True)
+    extra = event(
+        "evt-import-volume",
+        "2026-12-14T09:00:00Z",
+        "CreateVolume",
+        "ec2.amazonaws.com",
+        alice(),
+        {"availabilityZone": "us-east-1a", "size": 8, "volumeType": "gp3"},
+        {"volumeId": "vol-0a11d17c0import1", "size": 8, "status": "creating"},
+    )
+    write_gzip(folder / "cloudtrail-extra.json.gz", {"Records": [extra]})
+    snapshot = {
+        "fileVersion": "1.0",
+        "configurationItems": [
+            config_item(
+                "AWS::EC2::Volume",
+                "vol-0a11d17c0import1",
+                f"arn:aws:ec2:{REGION}:{ACCOUNT}:volume/vol-0a11d17c0import1",
+                "2026-12-14T09:00:20.000Z",
+                {"volumeId": "vol-0a11d17c0import1", "size": 8, "volumeType": "gp3", "state": "available"},
+                [],
+                name="imported-volume",
+                status="OK",
+            ),
+            config_item(
+                "AWS::EC2::SecurityGroup",
+                "sg-0a11d17c0web001",
+                f"arn:aws:ec2:{REGION}:{ACCOUNT}:security-group/sg-0a11d17c0web001",
+                "2026-12-13T18:00:00.000Z",
+                {
+                    "groupName": "web-sg",
+                    "vpcId": "vpc-0a11d17c0demo001",
+                    "ipPermissions": [
+                        {"fromPort": 443, "toPort": 443, "ipRanges": ["10.20.0.0/16"]}
+                    ],
+                },
+                [
+                    {
+                        "resourceId": "vpc-0a11d17c0demo001",
+                        "resourceType": "AWS::EC2::VPC",
+                        "relationshipName": "Is contained in Vpc",
+                    }
+                ],
+                name="web-sg",
+                status="OK",
+            ),
+        ],
+    }
+    (folder / "config-snapshot.json").write_text(json.dumps(snapshot, indent=2) + "\n")
+    write_gzip(folder / "config-snapshot.json.gz", snapshot)
 
 
 def write_gzip(path: Path, payload: dict) -> None:

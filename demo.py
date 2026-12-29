@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Load synthetic sample data and serve the audit graph viewer."""
+"""Load audit data and serve the local viewer."""
 
 from __future__ import annotations
 
@@ -19,10 +19,47 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--db", default=str(ROOT / ".demo" / "audit-graph.sqlite"))
-    parser.add_argument("--sample-data", default=str(ROOT / "sample_data"))
+    parser.add_argument(
+        "--sample-data",
+        default=str(ROOT / "sample_data"),
+        help="CloudTrail and Config files or folders to load",
+    )
+    parser.add_argument(
+        "--data",
+        action="append",
+        default=[],
+        help="Additional CloudTrail or Config file or folder to import",
+    )
     parser.add_argument("--include-read-only", action="store_true")
     parser.add_argument("--no-serve", action="store_true")
+    parser.add_argument(
+        "--aws-query-url",
+        default="",
+        help="IAM-authenticated query function URL of a deployed stack",
+    )
+    parser.add_argument("--aws-region", default="", help="Region of the query function URL")
     args = parser.parse_args()
+
+    if args.aws_query_url:
+        server = serve(
+            None,
+            args.host,
+            args.port,
+            aws_query_url=args.aws_query_url,
+            aws_region=args.aws_region,
+        )
+        print(f"Viewer: http://{args.host}:{args.port}/")
+        print("Source: deployed stack, read-only, signed with local AWS credentials")
+        if args.no_serve:
+            server.server_close()
+            return
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            print("\nStopped")
+        finally:
+            server.server_close()
+        return
 
     db_path = Path(args.db)
     if db_path.exists():
@@ -30,15 +67,14 @@ def main() -> None:
     db_path.parent.mkdir(parents=True, exist_ok=True)
 
     store = SqliteStore(db_path)
-    counts = ingest_path(
-        store, args.sample_data, include_read_only=args.include_read_only
-    )
-    # Replay the same tree to prove ingestion is idempotent.
+    sources = [args.sample_data, *args.data]
+    for source in sources:
+        counts = ingest_path(store, source, include_read_only=args.include_read_only)
+        print(f"Ingest {source}:", counts)
     replay = ingest_path(
         store, args.sample_data, include_read_only=args.include_read_only
     )
     stats = summary(store)
-    print("Ingest:", counts)
     print("Replay:", replay)
     print("Graph:", stats)
 
@@ -46,7 +82,12 @@ def main() -> None:
         store.close()
         return
 
-    server = serve(store, args.host, args.port)
+    server = serve(
+        store,
+        args.host,
+        args.port,
+        include_read_only=args.include_read_only,
+    )
     print(f"Viewer: http://{args.host}:{args.port}/")
     try:
         server.serve_forever()

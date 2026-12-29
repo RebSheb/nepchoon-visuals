@@ -11,6 +11,14 @@ from audit_graph.store import DynamoStore
 
 
 def handler(event, context):
+    method = (
+        ((event.get("requestContext") or {}).get("http") or {}).get("method")
+        or event.get("httpMethod")
+        or "GET"
+    ).upper()
+    if method not in ("GET", "HEAD"):
+        return _response(405, {"error": "query endpoint is read-only"})
+
     store = DynamoStore(os.environ["GRAPH_TABLE"])
     path = event.get("rawPath") or event.get("path") or "/"
     params = event.get("queryStringParameters") or {}
