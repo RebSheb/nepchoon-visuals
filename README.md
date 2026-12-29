@@ -41,6 +41,7 @@ Useful views:
 - Compare Config snapshots and scrub a timeline of changes
 - See what depends on a principal or resource, within a hop limit
 - Flag unusual activity and explain why each event was flagged
+- Export the current view as a shareable incident report
 
 ![Overview of the synthetic audit graph](docs/images/overview.png)
 
@@ -65,6 +66,8 @@ resource IDs are invented. Feature write-ups and screenshots are in
   reachable from a principal or resource, with a bounded depth.
 - [Unusual activity](docs/features.md#unusual-activity): flag new source
   IPs, deletion bursts, and high-risk changes, with a reason for each.
+- [Incident export](docs/features.md#incident-export): download the current
+  view as a shareable report of principals, actions, resources, and timeline.
 
 ## What the graph stores
 
@@ -157,6 +160,7 @@ configuration items, or $6.
 | Change-history diffs and timeline reads of stored snapshots and actions | no extra storage; reads only while viewing |
 | Impact walks, at most 3 hops and 24 nodes | a few DynamoDB reads per viewed node |
 | Unusual-activity checks over stored actions | no extra writes; reads only while viewing |
+| Incident report export | one read of the current view; no stored report object |
 | Lambda, SQS, S3, function URL | under $2 |
 | CloudTrail management events on the first trail | $0 |
 | CloudWatch Logs without payload dumps | under $1 |

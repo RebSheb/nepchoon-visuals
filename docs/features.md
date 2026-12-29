@@ -116,3 +116,24 @@ Detection runs over the actions already stored for the viewer. It does
 not add a detector service or extra writes.
 
 ![Unusual activity flags with the reason for each event](images/unusual-activity.png)
+
+## Incident export
+
+Export the current view as a shareable HTML report. The report lists the
+principals, resources, actions, and timeline in that view. If the view is
+**Unusual activity**, the report also includes why each event was flagged.
+
+The file is self-contained. You can open it in a browser or send it to
+someone else. Export is a read of the current graph. It does not write
+to AWS.
+
+### Use it
+
+1. Start the demo and open the view you want to share.
+2. Apply a time range or timeline position if needed.
+3. Select **Export current view**.
+4. Open the downloaded `incident-report.html`.
+
+![Export control on the unusual activity view](images/incident-export.png)
+
+![Exported incident report for the synthetic unusual activity](images/incident-report.png)
