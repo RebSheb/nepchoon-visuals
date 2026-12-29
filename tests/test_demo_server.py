@@ -262,11 +262,10 @@ def test_aws_mode_is_read_only_and_does_not_import():
     try:
         status, source = _request(server, "GET", "/api/source")
         assert status == 200
-        assert source == {
-            "mode": "aws",
-            "readOnly": True,
-            "queryUrl": "https://abc123.lambda-url.us-east-1.on.aws",
-        }
+        assert source["mode"] == "aws"
+        assert source["readOnly"] is True
+        assert source["queryUrl"] == "https://abc123.lambda-url.us-east-1.on.aws"
+        assert source["ask"]["enabled"] is False
         status, payload = _request(server, "POST", "/api/import", {"path": "sample_data"})
         assert status == 405
         assert "read-only" in payload["error"]

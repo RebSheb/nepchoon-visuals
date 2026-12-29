@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 
 from audit_graph.demo_server import serve
@@ -38,7 +39,34 @@ def main() -> None:
         help="IAM-authenticated query function URL of a deployed stack",
     )
     parser.add_argument("--aws-region", default="", help="Region of the query function URL")
+    parser.add_argument(
+        "--ask-base-url",
+        default=os.environ.get("ASK_BASE_URL", ""),
+        help="OpenAI-compatible local model base URL, such as http://127.0.0.1:11434/v1",
+    )
+    parser.add_argument(
+        "--ask-model",
+        default=os.environ.get("ASK_MODEL", ""),
+        help="Model name served by the local OpenAI-compatible endpoint",
+    )
+    parser.add_argument(
+        "--ask-api-key",
+        default=os.environ.get("ASK_API_KEY", ""),
+        help="Optional API key for the local model endpoint",
+    )
+    parser.add_argument(
+        "--ask-timeout",
+        type=float,
+        default=float(os.environ.get("ASK_TIMEOUT", "60")),
+        help="Seconds to wait for one local model response",
+    )
     args = parser.parse_args()
+    ask_kwargs = {
+        "ask_base_url": args.ask_base_url,
+        "ask_model": args.ask_model,
+        "ask_api_key": args.ask_api_key,
+        "ask_timeout": args.ask_timeout,
+    }
 
     if args.aws_query_url:
         server = serve(
@@ -47,9 +75,11 @@ def main() -> None:
             args.port,
             aws_query_url=args.aws_query_url,
             aws_region=args.aws_region,
+            **ask_kwargs,
         )
         print(f"Viewer: http://{args.host}:{args.port}/")
         print("Source: deployed stack, read-only, signed with local AWS credentials")
+        _print_ask_status(args)
         if args.no_serve:
             server.server_close()
             return
@@ -87,8 +117,10 @@ def main() -> None:
         args.host,
         args.port,
         include_read_only=args.include_read_only,
+        **ask_kwargs,
     )
     print(f"Viewer: http://{args.host}:{args.port}/")
+    _print_ask_status(args)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -96,6 +128,13 @@ def main() -> None:
     finally:
         server.server_close()
         store.close()
+
+
+def _print_ask_status(args: argparse.Namespace) -> None:
+    if args.ask_base_url and args.ask_model:
+        print(f"Ask: {args.ask_model} at {args.ask_base_url}")
+        return
+    print("Ask: off. Pass --ask-base-url and --ask-model to enable plain-English questions.")
 
 
 if __name__ == "__main__":
