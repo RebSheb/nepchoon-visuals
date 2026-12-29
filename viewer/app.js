@@ -187,6 +187,16 @@ async function refresh(options = {}) {
     await renderResourceDetails(data);
     return;
   }
+  if (state.question === "unusual") {
+    const data = await getJson(`/api/questions/unusual?${range}`);
+    els.graphTitle.textContent = "Unusual activity";
+    els.graphNote.textContent = "Flagged principals are linked to the resources named in those events.";
+    els.detailTitle.textContent = "Why these events were flagged";
+    els.detailNote.textContent = "Each card explains the rule that matched.";
+    renderGraph(data.graph);
+    renderFindings(data.findings || []);
+    return;
+  }
   if (state.question === "impact") {
     const focus = els.impactFocus.value === "principal" ? els.principal.value : els.resource.value;
     const data = await getJson(`/api/impact?focus=${encodeURIComponent(focus)}&depth=${encodeURIComponent(els.impactDepth.value)}&${range}`);
@@ -418,6 +428,23 @@ function orderActions(actions, principals, edges) {
     if (rankDiff) return rankDiff;
     return String(a.subtitle || "").localeCompare(String(b.subtitle || ""));
   });
+}
+
+function renderFindings(findings) {
+  if (!findings.length) {
+    els.details.innerHTML = `<p class="muted">No unusual activity in this range.</p>`;
+    return;
+  }
+  els.details.innerHTML = `<div class="activity">${findings.map((finding) => `
+    <article class="card sensitive">
+      <h3>${escapeHtml(finding.eventName)}</h3>
+      <div class="meta">${escapeHtml(finding.eventTime)} · ${escapeHtml(finding.principal?.label || "unknown")}</div>
+      <div>
+        <span class="pill">${escapeHtml(finding.kind)}</span>
+        ${finding.sourceIPAddress ? `<span class="pill">${escapeHtml(finding.sourceIPAddress)}</span>` : ""}
+      </div>
+      <div class="meta">${escapeHtml(finding.reason)}</div>
+    </article>`).join("")}</div>`;
 }
 
 function renderImpact(data) {

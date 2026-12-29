@@ -84,7 +84,7 @@ h2 { font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; color: 
 .edge-label { fill: #c5d4dc; font-size: 10px; }
 .column-label { fill: #8aa0ad; font-size: 11px; letter-spacing: 0.08em; }
 
-.activity { display: flex; flex-direction: column; gap: 10px; max-height: 280px; overflow: auto; }
+.activity { display: flex; flex-direction: column; gap: 10px; max-height: 720px; overflow: auto; }
 .details { overflow: auto; }
 .card {
   background: var(--panel-2);

@@ -131,6 +131,10 @@ class AuditRequestHandler(SimpleHTTPRequestHandler):
             return query.timeline(
                 store, start, end, _first(params, "resource")
             )
+        if path == "/api/questions/unusual":
+            from audit_graph.anomaly import unusual_activity
+
+            return unusual_activity(store, start, end)
         if path == "/api/impact":
             from audit_graph.impact import impact_view
 

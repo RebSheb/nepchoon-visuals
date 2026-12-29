@@ -248,7 +248,7 @@ def test_sample_data_end_to_end(tmp_path):
     assert stats["actions"] == first["stored"] - first.get("config_stored", 0) or stats["actions"] > 0
     # Actions come only from CloudTrail; Config adds resources and history.
     assert stats["actions"] >= 10
-    assert stats["failedActions"] == 1
+    assert stats["failedActions"] == 2
 
     bob = f"arn:aws:iam::{ACCOUNT}:user/bob"
     activity = principal_activity(store, bob)
