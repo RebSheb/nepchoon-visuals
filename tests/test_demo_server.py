@@ -20,16 +20,25 @@ def _start(store=None, aws_query_url=""):
     return server
 
 
-def _request(server, method, path, body=None):
+def _origin(server):
+    host, port = server.server_address
+    return f"http://{host}:{port}"
+
+
+def _request(server, method, path, body=None, headers=None):
     host, port = server.server_address
     conn = HTTPConnection(host, port, timeout=5)
     payload = None if body is None else json.dumps(body).encode("utf-8")
-    headers = {"Content-Type": "application/json"} if payload else {}
-    conn.request(method, path, body=payload, headers=headers)
+    request_headers = dict(headers or {})
+    if payload is not None:
+        request_headers.setdefault("Content-Type", "application/json")
+        request_headers.setdefault("Origin", _origin(server))
+    conn.request(method, path, body=payload, headers=request_headers)
     response = conn.getresponse()
-    data = json.loads(response.read().decode("utf-8"))
+    raw = response.read().decode("utf-8")
     status = response.status
     conn.close()
+    data = json.loads(raw) if raw else {}
     return status, data
 
 
@@ -68,6 +77,85 @@ def test_local_import_accepts_folder_and_uploaded_gzip():
         )
         assert status == 200
         assert again["counts"]["duplicate"] >= 1
+    finally:
+        server.shutdown()
+        server.server_close()
+        store.close()
+
+
+def test_import_rejects_cross_site_text_plain_and_foreign_origin():
+    store = SqliteStore(":memory:")
+    ingest_path(store, ROOT / "sample_data" / "cloudtrail")
+    before = store.list_nodes("Action")
+    server = _start(store)
+    try:
+        host, port = server.server_address
+        conn = HTTPConnection(host, port, timeout=5)
+        body = json.dumps({"path": str(ROOT / "sample_data" / "import-example")}).encode("utf-8")
+        conn.request(
+            "POST",
+            "/api/import",
+            body=body,
+            headers={
+                "Content-Type": "text/plain",
+                "Origin": "https://evil.example",
+            },
+        )
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        conn.close()
+        assert response.status == 403
+        assert "cross-site" in payload["error"]
+        assert store.list_nodes("Action") == before
+
+        status, denied = _request(
+            server,
+            "POST",
+            "/api/import",
+            {"path": str(ROOT / "sample_data" / "import-example")},
+            headers={"Origin": "https://evil.example"},
+        )
+        assert status == 403
+        assert "cross-site" in denied["error"]
+        assert store.get_node(
+            "arn:aws:ec2:us-east-1:111122223333:volume/vol-0a11d17c0import1"
+        ) is None
+    finally:
+        server.shutdown()
+        server.server_close()
+        store.close()
+
+
+def test_dns_rebinding_host_is_rejected():
+    store = SqliteStore(":memory:")
+    ingest_path(store, ROOT / "sample_data")
+    server = _start(store)
+    try:
+        host, port = server.server_address
+        conn = HTTPConnection(host, port, timeout=5)
+        conn.putrequest("GET", "/api/summary", skip_host=True)
+        conn.putheader("Host", "evil.example")
+        conn.endheaders()
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        conn.close()
+        assert response.status == 403
+        assert payload["error"] == "invalid host"
+
+        conn = HTTPConnection(host, port, timeout=5)
+        body = json.dumps({"path": str(ROOT / "sample_data" / "import-example")}).encode("utf-8")
+        conn.putrequest("POST", "/api/import", skip_host=True)
+        conn.putheader("Host", "evil.example")
+        conn.putheader("Origin", "http://evil.example")
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", str(len(body)))
+        conn.endheaders()
+        conn.send(body)
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        conn.close()
+        assert response.status == 403
+        assert payload["error"] == "invalid host"
     finally:
         server.shutdown()
         server.server_close()

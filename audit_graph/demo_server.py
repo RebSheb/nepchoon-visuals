@@ -18,6 +18,7 @@ from audit_graph.store import GraphStore
 
 VIEWER_DIR = Path(__file__).resolve().parents[1] / "viewer"
 MAX_IMPORT_BYTES = 20 * 1024 * 1024
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
 
 class AuditRequestHandler(SimpleHTTPRequestHandler):
@@ -26,11 +27,14 @@ class AuditRequestHandler(SimpleHTTPRequestHandler):
     aws_query_url = ""
     aws_region = ""
     include_read_only = False
+    bind_host = "127.0.0.1"
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(VIEWER_DIR), **kwargs)
 
     def do_GET(self) -> None:  # noqa: N802
+        if not self._guard_host():
+            return
         parsed = urlparse(self.path)
         if parsed.path.startswith("/api/"):
             self._handle_api("GET", parsed.path, parse_qs(parsed.query), b"")
@@ -39,17 +43,68 @@ class AuditRequestHandler(SimpleHTTPRequestHandler):
             self.path = "/index.html"
         super().do_GET()
 
+    def do_HEAD(self) -> None:  # noqa: N802
+        if not self._guard_host():
+            return
+        super().do_HEAD()
+
     def do_POST(self) -> None:  # noqa: N802
+        if not self._guard_host():
+            return
         parsed = urlparse(self.path)
+        if not parsed.path.startswith("/api/"):
+            self._write_json(404, {"error": "not found"})
+            return
+        if not self._guard_state_change():
+            return
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else b""
-        if parsed.path.startswith("/api/"):
-            self._handle_api("POST", parsed.path, parse_qs(parsed.query), body)
-            return
-        self._write_json(404, {"error": "not found"})
+        self._handle_api("POST", parsed.path, parse_qs(parsed.query), body)
 
     def log_message(self, format: str, *args: Any) -> None:
         return
+
+    def _guard_host(self) -> bool:
+        """Reject DNS-rebinding requests whose Host is not this local server."""
+        hostname, port = _split_host(self.headers.get("Host") or "")
+        if hostname not in _allowed_hosts(self.bind_host):
+            self._reject(403, "invalid host")
+            return False
+        expected_port = str(self.server.server_address[1])
+        if port and port != expected_port:
+            self._reject(403, "invalid host")
+            return False
+        return True
+
+    def _guard_state_change(self) -> bool:
+        """Allow POSTs only from the viewer's own page."""
+        origin = (self.headers.get("Origin") or "").strip()
+        expected = _expected_origin(self.headers.get("Host") or "")
+        if not origin or origin.rstrip("/") != expected:
+            self._reject(403, "cross-site request blocked")
+            return False
+        fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if fetch_site and fetch_site not in ("same-origin", "none"):
+            self._reject(403, "cross-site request blocked")
+            return False
+        content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            self._reject(415, "content type must be application/json")
+            return False
+        return True
+
+    def _reject(self, status: int, message: str) -> None:
+        if urlparse(self.path).path.startswith("/api/"):
+            self._write_json(status, {"error": message})
+            return
+        body = message.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def _handle_api(
         self, method: str, path: str, params: dict[str, list[str]], body: bytes
@@ -218,6 +273,7 @@ def serve(
     AuditRequestHandler.aws_query_url = aws_query_url
     AuditRequestHandler.aws_region = aws_region
     AuditRequestHandler.include_read_only = include_read_only
+    AuditRequestHandler.bind_host = host
     return ThreadingHTTPServer((host, port), AuditRequestHandler)
 
 
@@ -273,3 +329,36 @@ def _merge_counts(target: dict[str, int], extra: dict[str, int]) -> None:
 def _first(params: dict[str, list[str]], key: str) -> str:
     values = params.get(key) or [""]
     return values[0]
+
+
+def _allowed_hosts(bind_host: str) -> set[str]:
+    allowed = set(LOOPBACK_HOSTS)
+    host = (bind_host or "").strip().lower()
+    if host and host not in {"0.0.0.0", "::", "[::]"}:
+        allowed.add(host)
+        if host.startswith("[") and host.endswith("]"):
+            allowed.add(host[1:-1])
+    return allowed
+
+
+def _split_host(value: str) -> tuple[str, str]:
+    host = (value or "").strip().lower()
+    if not host:
+        return "", ""
+    if host.startswith("["):
+        end = host.find("]")
+        if end == -1:
+            return host, ""
+        hostname = host[: end + 1]
+        rest = host[end + 1 :]
+        port = rest[1:] if rest.startswith(":") else ""
+        return hostname, port
+    if host.count(":") == 1:
+        hostname, port = host.rsplit(":", 1)
+        return hostname, port
+    return host, ""
+
+
+def _expected_origin(host_header: str) -> str:
+    host = (host_header or "").strip()
+    return f"http://{host}".rstrip("/")
