@@ -48,6 +48,8 @@ CITATION_STOPWORDS = {
 MAX_MODEL_RESPONSE_BYTES = 1024 * 1024
 DEFAULT_TIMEOUT_SECONDS = 60.0
 ASK_LOCK = threading.Lock()
+THINK_BLOCK = re.compile(r"<think\b[^>]*>.*?</think>", re.IGNORECASE | re.DOTALL)
+THINK_TAG = re.compile(r"</?think\b[^>]*>", re.IGNORECASE)
 
 SYSTEM_PROMPT = """You answer questions about an AWS audit graph.
 Use the provided tools to look up records. Do not invent events, principals, or resources.
@@ -345,7 +347,7 @@ def _run_ask(
             timeout=min(config.timeout, remaining),
         )
         calls = message.get("tool_calls") or []
-        content = _message_text(message.get("content"))
+        content = _strip_think(_message_text(message.get("content")))
         if not calls:
             if not content:
                 raise AskError("the local model returned an empty answer")
@@ -672,6 +674,14 @@ def _node_matches(item: dict[str, Any], needle: str) -> bool:
     ]
     lowered = needle.lower()
     return any(str(value or "").lower() == lowered for value in candidates)
+
+
+def _strip_think(content: str) -> str:
+    text = THINK_BLOCK.sub("", content or "")
+    open_at = re.search(r"<think\b[^>]*>", text, re.IGNORECASE)
+    if open_at:
+        text = text[: open_at.start()]
+    return THINK_TAG.sub("", text).strip()
 
 
 def _message_text(content: Any) -> str:

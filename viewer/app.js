@@ -188,7 +188,8 @@ function renderAskAnswer(payload) {
         </button>`).join("")}</div>`
     : `<p class="muted">The model did not cite a stored record.</p>`;
   answer.hidden = false;
-  answer.innerHTML = `<div class="ask-answer"><p>${escapeHtml(payload.answer || "").replaceAll("\n", "<br>")}</p>${citationHtml}</div>`;
+  const visible = stripThink(payload.answer || "");
+  answer.innerHTML = `<div class="ask-answer"><p>${escapeHtml(visible).replaceAll("\n", "<br>")}</p>${citationHtml}</div>`;
   answer.querySelectorAll(".citation").forEach((button) => {
     button.addEventListener("click", () => jumpToCitation(citations[Number(button.dataset.citation)]));
   });
@@ -962,6 +963,14 @@ async function getJson(url) {
     throw new Error(payload.error || `Request failed: ${response.status}`);
   }
   return payload;
+}
+
+function stripThink(value) {
+  return String(value || "")
+    .replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, "")
+    .replace(/<think\b[^>]*>[\s\S]*$/i, "")
+    .replace(/<\/?think\b[^>]*>/gi, "")
+    .trim();
 }
 
 function escapeHtml(value) {

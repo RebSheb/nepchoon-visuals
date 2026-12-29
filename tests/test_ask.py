@@ -5,7 +5,13 @@ from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from audit_graph.ask import ALLOWED_TOOLS, _clip_json, _select_citations, completions_url
+from audit_graph.ask import (
+    ALLOWED_TOOLS,
+    _clip_json,
+    _select_citations,
+    _strip_think,
+    completions_url,
+)
 from audit_graph.demo_server import serve
 from audit_graph.ingest import ingest_path
 from audit_graph.store import SqliteStore
@@ -119,7 +125,8 @@ def _sample_store():
 
 def test_viewer_escapes_model_output():
     source = (ROOT / "viewer" / "app.js").read_text()
-    assert "escapeHtml(payload.answer" in source
+    assert "escapeHtml(visible)" in source
+    assert "stripThink(payload.answer" in source
     assert "escapeHtml(item.label" in source
     html = (ROOT / "viewer" / "index.html").read_text()
     assert 'id="ask-panel"' in html
@@ -127,6 +134,39 @@ def test_viewer_escapes_model_output():
     css = (ROOT / "viewer" / "styles.css").read_text()
     assert "textarea { font: inherit; color: inherit; }" in css
     assert ".controls textarea::placeholder" in css
+
+
+def test_think_blocks_are_removed_from_answers():
+    assert _strip_think("<think>plan the lookup</think>\nbob stopped logging.") == (
+        "bob stopped logging."
+    )
+    assert _strip_think("Visible answer.<think>hidden") == "Visible answer."
+
+
+def test_ask_strips_think_blocks_from_the_model_answer():
+    store = _sample_store()
+    model, model_url = _start_model(
+        [
+            {
+                "role": "assistant",
+                "content": "<think>I should mention StopLogging.</think>bob stopped logging.",
+            }
+        ]
+    )
+    server = _start_viewer(store, model_url=model_url)
+    try:
+        status, payload = _request(
+            server, "POST", "/api/ask", {"question": "Who stopped logging?"}
+        )
+        assert status == 200
+        assert payload["answer"] == "bob stopped logging."
+        assert "<think>" not in payload["answer"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        model.shutdown()
+        model.server_close()
+        store.close()
 
 
 def test_tool_results_are_trimmed_as_valid_json():
