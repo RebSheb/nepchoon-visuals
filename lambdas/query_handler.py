@@ -7,6 +7,7 @@ import os
 from urllib.parse import parse_qs
 
 from audit_graph import query
+from audit_graph.impact import impact_view
 from audit_graph.store import DynamoStore
 
 
@@ -51,6 +52,13 @@ def handler(event, context):
         ),
         "/api/timeline": lambda: query.timeline(
             store, start, end, params.get("resource") or ""
+        ),
+        "/api/impact": lambda: impact_view(
+            store,
+            params.get("focus") or params.get("resource") or params.get("principal") or "",
+            params.get("depth") or 2,
+            start,
+            end,
         ),
     }
     if path not in routes:

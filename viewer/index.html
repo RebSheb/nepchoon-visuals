@@ -39,6 +39,7 @@
         <button class="question" data-question="principal">Everything a principal did</button>
         <button class="question" data-question="resource">Who touched a resource</button>
         <button class="question" data-question="sensitive">Security-sensitive changes</button>
+        <button class="question" data-question="impact">Impact and reachability</button>
       </section>
 
       <section>
@@ -48,6 +49,19 @@
         </label>
         <label>Resource
           <select id="resource"></select>
+        </label>
+        <label>Impact focus
+          <select id="impact-focus">
+            <option value="resource">Selected resource</option>
+            <option value="principal">Selected principal</option>
+          </select>
+        </label>
+        <label>Impact depth
+          <select id="impact-depth">
+            <option value="1">1 hop</option>
+            <option value="2" selected>2 hops</option>
+            <option value="3">3 hops</option>
+          </select>
         </label>
       </section>
 

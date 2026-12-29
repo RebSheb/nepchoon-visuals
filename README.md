@@ -39,6 +39,7 @@ Useful views:
 - Recent changes to security groups, IAM, and S3 buckets
 - Import extra CloudTrail or Config files from disk
 - Compare Config snapshots and scrub a timeline of changes
+- See what depends on a principal or resource, within a hop limit
 
 ![Overview of the synthetic audit graph](docs/images/overview.png)
 
@@ -59,6 +60,8 @@ resource IDs are invented. Feature write-ups and screenshots are in
   through the IAM-authenticated query URL.
 - [Change history](docs/features.md#change-history): compare a resource's
   Config snapshots and scrub or play through a time window.
+- [Impact view](docs/features.md#impact-view): show what depends on or is
+  reachable from a principal or resource, with a bounded depth.
 
 ## What the graph stores
 
@@ -149,6 +152,7 @@ configuration items, or $6.
 | DynamoDB requests and storage for a small account | under $1 |
 | Extra DynamoDB and Lambda reads while the viewer queries a deployed stack | cents, only while in use |
 | Change-history diffs and timeline reads of stored snapshots and actions | no extra storage; reads only while viewing |
+| Impact walks, at most 3 hops and 24 nodes | a few DynamoDB reads per viewed node |
 | Lambda, SQS, S3, function URL | under $2 |
 | CloudTrail management events on the first trail | $0 |
 | CloudWatch Logs without payload dumps | under $1 |

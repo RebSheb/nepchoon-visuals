@@ -68,3 +68,27 @@ focused resource's history. It does not add a table or an always-on
 service.
 
 ![Security group history with a before-and-after diff and timeline](images/change-history.png)
+
+## Impact view
+
+Pick a principal or a resource and see what depends on it, and what can
+be reached from it. The walk stops at 1, 2, or 3 hops, and at 24 nodes,
+so the graph stays readable. Each hop looks up the edges of the nodes
+already found. It does not scan the whole table.
+
+For `web-sg`, the instance and the database depend on that security
+group, and the VPC is reachable from it.
+
+### Use it
+
+1. Start the demo and open **Impact and reachability**.
+2. Choose **Selected resource** or **Selected principal**.
+3. Set the depth. Two hops is the default.
+4. Read the graph by hop, and the lists on the right.
+
+### Cost
+
+A depth-2 walk is a handful of DynamoDB key lookups per node, capped at
+24 nodes. There is no new index and no always-on query capacity.
+
+![Impact of the web security group at two hops](images/impact-view.png)
