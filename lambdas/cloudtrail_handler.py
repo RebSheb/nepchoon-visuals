@@ -8,7 +8,7 @@ import os
 
 import boto3
 
-from audit_graph.ingest import process_s3_notification, unwrap_sqs_records
+from audit_graph.ingest import PayloadTooLarge, process_s3_notification, unwrap_sqs_records
 from audit_graph.store import DynamoStore
 
 logger = logging.getLogger()
@@ -38,6 +38,13 @@ def handler(event, context):
                     include_read_only=include_read_only,
                 )
                 logger.info("Processed notification: %s", json.dumps(counts))
+        except PayloadTooLarge:
+            logger.exception(
+                "Oversized CloudTrail object in SQS message %s; sending for retry",
+                message_id,
+            )
+            if message_id:
+                failures.append({"itemIdentifier": message_id})
         except Exception:
             logger.exception("Failed to process SQS message %s", message_id)
             if message_id:

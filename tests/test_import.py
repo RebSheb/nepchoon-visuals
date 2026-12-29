@@ -99,7 +99,8 @@ def test_gzip_bomb_is_rejected_during_ingest():
     store = SqliteStore(":memory:")
     bomb = gzip.compress(b'{"Records":[{"eventName":"CreateVpc"}]}' + b"0" * (MAX_DECOMPRESSED_BYTES + 8))
     counts = ingest_log_bytes(store, bomb)
-    assert counts["malformed"] == 1
+    assert counts["oversized"] == 1
+    assert counts["malformed"] == 0
     assert summary(store)["actions"] == 0
 
 

@@ -204,7 +204,7 @@ def test_import_caps_decompressed_gzip():
             },
         )
         assert status == 200
-        assert payload["counts"]["malformed"] >= 1
+        assert payload["counts"]["oversized"] >= 1
         assert payload["counts"]["stored"] == 0
         assert payload["summary"]["actions"] == 0
     finally:

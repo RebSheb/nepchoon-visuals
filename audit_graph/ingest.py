@@ -228,7 +228,7 @@ def ingest_log_bytes(
     try:
         data = _decode_cloudtrail_payload(payload)
     except PayloadTooLarge:
-        counts["malformed"] += 1
+        counts["oversized"] += 1
         return counts
     if data is None:
         counts["malformed"] += 1
@@ -302,7 +302,7 @@ def ingest_path(
             try:
                 payload = _read_capped(file_path, MAX_COMPRESSED_BYTES)
             except PayloadTooLarge:
-                counts["malformed"] += 1
+                counts["oversized"] += 1
                 continue
             _merge_counts(
                 counts,
@@ -357,10 +357,19 @@ def process_s3_notification(
         body = s3_client.get_object(Bucket=bucket, Key=key)["Body"].read(
             MAX_COMPRESSED_BYTES + 1
         )
-        _merge_counts(
-            counts,
-            ingest_cloudtrail_bytes(store, body, include_read_only=include_read_only),
+        if len(body) > MAX_COMPRESSED_BYTES:
+            raise PayloadTooLarge(
+                f"CloudTrail object s3://{bucket}/{key} is larger than "
+                f"{MAX_COMPRESSED_BYTES} bytes"
+            )
+        file_counts = ingest_cloudtrail_bytes(
+            store, body, include_read_only=include_read_only
         )
+        if file_counts.get("oversized"):
+            raise PayloadTooLarge(
+                f"CloudTrail object s3://{bucket}/{key} is too large to ingest"
+            )
+        _merge_counts(counts, file_counts)
     return counts
 
 
@@ -543,7 +552,7 @@ def _clip(text: str, limit: int) -> str:
 
 
 def _empty_counts() -> dict[str, int]:
-    return {"stored": 0, "duplicate": 0, "skipped": 0, "malformed": 0}
+    return {"stored": 0, "duplicate": 0, "skipped": 0, "malformed": 0, "oversized": 0}
 
 
 def _merge_counts(target: dict[str, int], extra: dict[str, int]) -> None:
