@@ -36,9 +36,13 @@ credentials, and the query endpoint accepts only authenticated reads.
 python3 demo.py --aws-query-url "$QUERY_FUNCTION_URL" --aws-region us-east-1
 ```
 
-The caller needs `lambda:InvokeFunctionUrl` on that function. This path
-adds DynamoDB and Lambda reads only while you use the viewer. It does not
-add an always-on resource.
+The caller needs both `lambda:InvokeFunctionUrl` and
+`lambda:InvokeFunction` on that function. Since October 2025, new
+function URLs require both permissions. If the caller should use only
+the URL, grant `lambda:InvokeFunction` with the
+`lambda:InvokedViaFunctionUrl` condition. This path adds DynamoDB and
+Lambda reads only while you use the viewer. It does not add an
+always-on resource.
 
 ![Importing a synthetic CloudTrail file and Config snapshot](images/import-logs.png)
 

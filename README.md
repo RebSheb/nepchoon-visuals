@@ -112,7 +112,8 @@ The stack creates:
   Lambda, and IAM
 
 The query function URL requires AWS IAM authentication and accepts GET
-only. The local viewer can call that URL with your AWS credentials; see
+only. Callers need `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction`.
+The local viewer can call that URL with your AWS credentials; see
 [Import real logs](docs/features.md#import-real-logs).
 
 ## Teardown
