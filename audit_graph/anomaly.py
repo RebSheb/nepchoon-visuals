@@ -35,16 +35,18 @@ def unusual_activity(
 ) -> dict[str, Any]:
     actions = []
     for node in store.list_nodes("Action"):
-        event_time = node["props"].get("eventTime") or ""
-        if not _in_range(event_time, start, end):
-            continue
         actions.append(_action_view(store, node))
     actions.sort(key=lambda item: item.get("eventTime") or "")
+    window = [
+        action
+        for action in actions
+        if _in_range(action.get("eventTime") or "", start, end)
+    ]
 
     findings = []
-    findings.extend(_new_source_ips(actions))
-    findings.extend(_deletion_bursts(actions))
-    findings.extend(_high_risk_changes(actions))
+    findings.extend(_new_source_ips(actions, window))
+    findings.extend(_deletion_bursts(window))
+    findings.extend(_high_risk_changes(window))
     findings.sort(key=lambda item: item.get("eventTime") or "", reverse=True)
     return {
         "question": "unusual activity",
@@ -53,7 +55,10 @@ def unusual_activity(
     }
 
 
-def _new_source_ips(actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _new_source_ips(
+    actions: list[dict[str, Any]], window: list[dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    visible = {action["id"] for action in (window if window is not None else actions)}
     seen: dict[str, list[str]] = {}
     findings = []
     for action in actions:
@@ -64,7 +69,7 @@ def _new_source_ips(actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         known = seen.setdefault(principal_id, [])
         if source_ip not in known:
-            if known:
+            if known and action["id"] in visible:
                 previous = ", ".join(known)
                 findings.append(
                     _finding(

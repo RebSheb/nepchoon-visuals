@@ -42,6 +42,7 @@ document.getElementById("apply").addEventListener("click", () => {
   refresh();
 });
 document.getElementById("import").addEventListener("click", importLogs);
+document.getElementById("export").addEventListener("click", exportReport);
 document.getElementById("timeline-play").addEventListener("click", togglePlayback);
 document.getElementById("timeline-slider").addEventListener("input", (event) => {
   stopPlayback();
@@ -109,6 +110,32 @@ async function init() {
   state.diffBefore = "";
   state.diffAfter = "";
   refresh();
+}
+
+async function exportReport() {
+  const status = document.getElementById("export-status");
+  const params = new URLSearchParams(currentRange());
+  params.set("question", state.question);
+  params.set("principal", els.principal.value);
+  params.set("resource", els.resource.value);
+  params.set("focus", els.impactFocus.value === "principal" ? els.principal.value : els.resource.value);
+  params.set("depth", els.impactDepth.value);
+  params.set("format", "html");
+  status.textContent = "Preparing report…";
+  const response = await fetch(`/api/export?${params}`);
+  if (!response.ok) {
+    status.textContent = "The report could not be exported.";
+    return;
+  }
+  const html = await response.text();
+  const blob = new Blob([html], {type: "text/html"});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "incident-report.html";
+  link.click();
+  window.open(url, "_blank");
+  status.textContent = "Downloaded incident-report.html.";
 }
 
 async function importLogs() {

@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlparse
 from audit_graph import query
 from audit_graph.aws_query import AwsQueryError, fetch_query
 from audit_graph.ingest import ingest_log_bytes, ingest_path
+from audit_graph.report import build_report, render_report_html
 from audit_graph.store import GraphStore
 
 VIEWER_DIR = Path(__file__).resolve().parents[1] / "viewer"
@@ -54,6 +55,11 @@ class AuditRequestHandler(SimpleHTTPRequestHandler):
         self, method: str, path: str, params: dict[str, list[str]], body: bytes
     ) -> None:
         try:
+            if path == "/api/export" and method == "GET" and _first(params, "format") == "html":
+                report = self._export_report(params)
+                self._write_html(200, render_report_html(report))
+                return
+
             if self.aws_query_url:
                 if path == "/api/source" and method == "GET":
                     self._write_json(
@@ -135,6 +141,8 @@ class AuditRequestHandler(SimpleHTTPRequestHandler):
             from audit_graph.anomaly import unusual_activity
 
             return unusual_activity(store, start, end)
+        if path == "/api/export":
+            return self._local_report(params)
         if path == "/api/impact":
             from audit_graph.impact import impact_view
 
@@ -147,6 +155,46 @@ class AuditRequestHandler(SimpleHTTPRequestHandler):
                 end,
             )
         return {"error": f"unknown path {path}"}
+
+    def _export_report(self, params: dict[str, list[str]]) -> dict[str, Any]:
+        if self.aws_query_url:
+            forwarded = {
+                key: _first(params, key)
+                for key in params
+                if key != "format"
+            }
+            return fetch_query(
+                self.aws_query_url,
+                "/api/export",
+                forwarded,
+                region=self.aws_region,
+            )
+        with self.store_lock:
+            return self._local_report(params)
+
+    def _local_report(self, params: dict[str, list[str]]) -> dict[str, Any]:
+        store = self.store
+        if store is None:
+            return {"error": "no local graph is loaded"}
+        return build_report(
+            store,
+            question=_first(params, "question") or "overview",
+            principal=_first(params, "principal"),
+            resource=_first(params, "resource"),
+            focus=_first(params, "focus"),
+            depth=_first(params, "depth") or "2",
+            start=_first(params, "start"),
+            end=_first(params, "end"),
+        )
+
+    def _write_html(self, status: int, body_text: str) -> None:
+        body = body_text.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
 
     def _write_json(self, status: int, payload: Any) -> None:
         body = json.dumps(payload, default=str).encode("utf-8")
