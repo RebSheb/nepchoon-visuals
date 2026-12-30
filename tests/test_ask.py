@@ -136,6 +136,9 @@ def test_viewer_escapes_model_output():
     assert 'id="toggle-right"' in html
     source = (ROOT / "viewer" / "app.js").read_text()
     assert "audit-graph-panels" in source
+    assert 'title="${escapeHtml(tip)}"' in source
+    assert "<title>${escapeHtml(tip)}</title>" in source
+    assert 'src="graph_layout.js"' in html
     css = (ROOT / "viewer" / "styles.css").read_text()
     assert "left-collapsed" in css
     assert "max-width: 1100px" in css

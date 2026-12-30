@@ -424,9 +424,11 @@ function renderSummary(summary) {
   )).join("");
 }
 
-const NODE_W = 176;
-const NODE_H = 48;
+const NODE_W = 248;
+const NODE_H = 52;
 const IMPACT_GUTTER = 156;
+const LABEL_CHARS = 30;
+const SUBTITLE_CHARS = 34;
 
 function restorePanels() {
   let saved = {};
@@ -490,12 +492,15 @@ function renderGraph(graph) {
   const nodeSvg = Object.values(positions).map(({ x, y, node }) => {
     const color = nodeColor(node);
     const stroke = node.focus ? "#ffffff" : color;
+    const typeName = node.subtitle || node.kind;
+    const tip = `${node.label} · ${typeName}`;
     return `
-      <g class="node-card" data-id="${escapeHtml(node.id)}" data-kind="${node.kind}">
+      <g class="node-card" data-id="${escapeHtml(node.id)}" data-kind="${node.kind}" title="${escapeHtml(tip)}">
+        <title>${escapeHtml(tip)}</title>
         <rect x="${x - nodeW / 2}" y="${y - NODE_H / 2}" width="${nodeW}" height="${NODE_H}" rx="10" fill="#132028" stroke="${stroke}" stroke-width="${node.focus ? 2.4 : 1.4}" />
         <circle cx="${x - nodeW / 2 + 16}" cy="${y}" r="6" fill="${color}" />
-        <text x="${x - nodeW / 2 + 28}" y="${y - 2}" fill="#e7eef3" font-size="12">${escapeHtml(shortLabel(node.label, 18))}</text>
-        <text x="${x - nodeW / 2 + 28}" y="${y + 13}" fill="#9aadb8" font-size="10">${escapeHtml(shortLabel(node.subtitle || node.kind, 20))}</text>
+        <text x="${x - nodeW / 2 + 30}" y="${y - 4}" fill="#e7eef3" font-size="13">${escapeHtml(shortLabel(node.label, LABEL_CHARS))}</text>
+        <text x="${x - nodeW / 2 + 30}" y="${y + 14}" fill="#9aadb8" font-size="11">${escapeHtml(shortLabel(typeName, SUBTITLE_CHARS))}</text>
       </g>
     `;
   }).join("");
@@ -507,19 +512,26 @@ function renderGraph(graph) {
 }
 
 function defaultLayout(columns) {
-  const width = Math.max(720, columns.length * 250 + 40);
-  const height = 640;
+  const padX = 28;
+  const gutter = 132;
+  const rowGap = 16;
+  const count = Math.max(columns.length, 1);
+  const maxRows = Math.max(...columns.map((column) => column.nodes.length), 1);
+  const width = padX * 2 + count * NODE_W + Math.max(count - 1, 0) * gutter;
+  const height = Math.max(560, 52 + maxRows * (NODE_H + rowGap) + 28);
   const positions = {};
   const columnX = [];
   columns.forEach((column, columnIndex) => {
-    const x = ((columnIndex + 1) * width) / (columns.length + 1);
+    const x = padX + NODE_W / 2 + columnIndex * (NODE_W + gutter);
     columnX.push(x);
+    const block = column.nodes.length * NODE_H + Math.max(column.nodes.length - 1, 0) * rowGap;
+    const startY = 46 + NODE_H / 2 + Math.max((height - 74 - block) / 2, 0);
     column.nodes.forEach((node, index) => {
-      const y = ((index + 1) * height) / (column.nodes.length + 1);
+      const y = startY + index * (NODE_H + rowGap);
       positions[node.id] = { x, y, node, column: columnIndex };
     });
   });
-  return { width, height, positions, columnX };
+  return { width, height, positions, columnX, nodeW: NODE_W };
 }
 
 function impactLayout(columns, availableWidth) {
@@ -530,7 +542,7 @@ function impactLayout(columns, availableWidth) {
   const maxRows = Math.max(...columns.map((column) => column.nodes.length), 1);
   const usable = Math.max(availableWidth, 640) - padX * 2;
   const gutter = Math.max(108, Math.min(IMPACT_GUTTER, Math.floor(usable * 0.22)));
-  const nodeW = Math.max(148, Math.min(NODE_W, Math.floor((usable - gutter * Math.max(count - 1, 0)) / count)));
+  const nodeW = Math.max(176, Math.min(NODE_W, Math.floor((usable - gutter * Math.max(count - 1, 0)) / count)));
   const width = padX * 2 + count * nodeW + Math.max(count - 1, 0) * gutter;
   const height = Math.max(560, padTop + maxRows * (NODE_H + rowGap) + 36);
   const positions = {};
@@ -935,9 +947,8 @@ function nodeColor(node) {
   return "#7dcea0";
 }
 
-function shortLabel(value, limit = 18) {
-  const text = String(value || "");
-  return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+function shortLabel(value, limit = LABEL_CHARS) {
+  return AuditGraphLayout.shortLabel(value, limit);
 }
 
 function asOfChanged(history) {

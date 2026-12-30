@@ -138,6 +138,7 @@ h2 { font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; color: 
 }
 .graph svg { display: block; width: 100%; height: auto; }
 .node-card { cursor: pointer; }
+.node-card text { pointer-events: none; }
 .edge-label { fill: #d5e2ea; font-size: 10px; paint-order: stroke; stroke: #1f2a33; stroke-width: 3px; }
 .column-label { fill: #8aa0ad; font-size: 11px; letter-spacing: 0.08em; }
 
