@@ -8,7 +8,10 @@ const state = {
   playTimer: null,
   diffBefore: "",
   diffAfter: "",
+  graph: null,
 };
+
+const PANEL_STATE_KEY = "audit-graph-panels";
 
 const els = {
   summary: document.getElementById("summary"),
@@ -80,6 +83,12 @@ els.impactFocus.addEventListener("change", () => {
 els.impactDepth.addEventListener("change", () => {
   if (state.question === "impact") refresh();
 });
+document.getElementById("toggle-left").addEventListener("click", () => togglePanel("left"));
+document.getElementById("toggle-right").addEventListener("click", () => togglePanel("right"));
+window.addEventListener("resize", () => {
+  if (state.graph) renderGraph(state.graph);
+});
+restorePanels();
 
 init();
 
@@ -415,11 +424,48 @@ function renderSummary(summary) {
   )).join("");
 }
 
-const NODE_W = 176;
-const NODE_H = 48;
+const NODE_W = 248;
+const NODE_H = 60;
 const IMPACT_GUTTER = 156;
+const LABEL_CHARS = 30;
+const SUBTITLE_CHARS = 34;
+
+function restorePanels() {
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(PANEL_STATE_KEY) || "{}");
+  } catch (error) {
+    saved = {};
+  }
+  setPanelCollapsed("left", Boolean(saved.left));
+  setPanelCollapsed("right", Boolean(saved.right));
+}
+
+function togglePanel(side) {
+  const layout = document.getElementById("layout");
+  const collapsed = layout.classList.contains(`${side}-collapsed`);
+  setPanelCollapsed(side, !collapsed);
+  localStorage.setItem(
+    PANEL_STATE_KEY,
+    JSON.stringify({
+      left: layout.classList.contains("left-collapsed"),
+      right: layout.classList.contains("right-collapsed"),
+    }),
+  );
+  if (state.graph) renderGraph(state.graph);
+}
+
+function setPanelCollapsed(side, collapsed) {
+  const layout = document.getElementById("layout");
+  const button = document.getElementById(side === "left" ? "toggle-left" : "toggle-right");
+  layout.classList.toggle(`${side}-collapsed`, collapsed);
+  button.setAttribute("aria-expanded", collapsed ? "false" : "true");
+  if (side === "left") button.textContent = collapsed ? "Show controls" : "Hide controls";
+  else button.textContent = collapsed ? "Show details" : "Hide details";
+}
 
 function renderGraph(graph) {
+  state.graph = graph;
   const nodes = graph.nodes || [];
   const edges = graph.edges || [];
   if (!nodes.length) {
@@ -428,54 +474,217 @@ function renderGraph(graph) {
   }
   const columns = columnize(nodes, graph.mode, edges);
   const impact = graph.mode === "impact";
+  const availableWidth = Math.max(els.graph.clientWidth - 8, 320);
+  const availableHeight = graphAvailableHeight();
   const layout = impact
-    ? impactLayout(columns, Math.max(els.graph.clientWidth - 8, 640))
-    : defaultLayout(columns);
+    ? impactLayout(columns, availableWidth)
+    : (graph.mode === "overview"
+      ? overviewLayout(columns, availableWidth, availableHeight, edges)
+      : defaultLayout(columns, availableWidth));
   const positions = layout.positions;
   const nodeW = layout.nodeW || NODE_W;
+  const nodeH = layout.nodeH || NODE_H;
+  const drawColumns = layout.columns || columns;
 
   const edgeSvg = impact
     ? renderImpactEdges(uniqueImpactEdges(edges), positions, layout)
-    : renderDefaultEdges(edges, positions, graph.mode);
+    : renderDefaultEdges(edges, positions, graph.mode, nodeW);
 
-  const columnSvg = columns.map((column, columnIndex) => {
+  const columnSvg = drawColumns.map((column, columnIndex) => {
     const x = layout.columnX[columnIndex];
     return `<text class="column-label" x="${x}" y="22" text-anchor="middle">${escapeHtml(column.title)}</text>`;
   }).join("");
+  const groupSvg = (layout.headers || []).map((header) => (
+    `<text class="group-label" x="${header.x}" y="${header.y}" text-anchor="middle">${escapeHtml(header.text)}</text>`
+  )).join("");
 
   const nodeSvg = Object.values(positions).map(({ x, y, node }) => {
     const color = nodeColor(node);
     const stroke = node.focus ? "#ffffff" : color;
+    const typeName = node.subtitle || node.kind;
+    const tip = `${node.label} · ${typeName}`;
+    const limit = labelLimit(nodeW, LABEL_CHARS);
+    const lines = layout.singleLine
+      ? [AuditGraphLayout.shortLabel(node.label, limit)]
+      : AuditGraphLayout.wrapLabel(node.label, limit);
+    const showType = nodeH >= 40;
+    const labelSvg = lines.map((line, index) => {
+      const lineY = lines.length === 1 ? (showType ? y - 4 : y + 4) : y - 10 + index * 13;
+      return `<text x="${x - nodeW / 2 + 30}" y="${lineY}" fill="#e7eef3" font-size="12">${escapeHtml(line)}</text>`;
+    }).join("");
+    const subY = lines.length === 1 ? y + 14 : y + 18;
+    const typeSvg = showType
+      ? `<text x="${x - nodeW / 2 + 30}" y="${subY}" fill="#9aadb8" font-size="11">${escapeHtml(shortLabel(typeName, labelLimit(nodeW, SUBTITLE_CHARS)))}</text>`
+      : "";
     return `
-      <g class="node-card" data-id="${escapeHtml(node.id)}" data-kind="${node.kind}">
-        <rect x="${x - nodeW / 2}" y="${y - NODE_H / 2}" width="${nodeW}" height="${NODE_H}" rx="10" fill="#132028" stroke="${stroke}" stroke-width="${node.focus ? 2.4 : 1.4}" />
+      <g class="node-card" data-id="${escapeHtml(node.id)}" data-kind="${node.kind}" title="${escapeHtml(tip)}">
+        <title>${escapeHtml(tip)}</title>
+        <rect x="${x - nodeW / 2}" y="${y - nodeH / 2}" width="${nodeW}" height="${nodeH}" rx="10" fill="#132028" stroke="${stroke}" stroke-width="${node.focus ? 2.4 : 1.4}" />
         <circle cx="${x - nodeW / 2 + 16}" cy="${y}" r="6" fill="${color}" />
-        <text x="${x - nodeW / 2 + 28}" y="${y - 2}" fill="#e7eef3" font-size="12">${escapeHtml(shortLabel(node.label, 18))}</text>
-        <text x="${x - nodeW / 2 + 28}" y="${y + 13}" fill="#9aadb8" font-size="10">${escapeHtml(shortLabel(node.subtitle || node.kind, 20))}</text>
+        ${labelSvg}
+        ${typeSvg}
       </g>
     `;
   }).join("");
 
-  els.graph.innerHTML = `<svg viewBox="0 0 ${layout.width} ${layout.height}" width="${layout.width}" height="${layout.height}" role="img">${columnSvg}${edgeSvg}${nodeSvg}</svg>`;
+  els.graph.innerHTML = `<svg viewBox="0 0 ${layout.width} ${layout.height}" width="${layout.width}" height="${layout.height}" role="img">${columnSvg}${groupSvg}${edgeSvg}${nodeSvg}</svg>`;
   els.graph.querySelectorAll(".node-card").forEach((node) => {
     node.addEventListener("click", () => focusNode(node.dataset.id, node.dataset.kind));
   });
 }
 
-function defaultLayout(columns) {
-  const width = Math.max(720, columns.length * 250 + 40);
-  const height = 640;
+function graphAvailableHeight() {
+  const graphTop = els.graph.getBoundingClientRect().top;
+  const timeline = document.getElementById("timeline");
+  const timelineHeight = timeline ? timeline.offsetHeight : 0;
+  return Math.max(window.innerHeight - graphTop - timelineHeight - 28, 260);
+}
+
+function overviewLayout(columns, availableWidth, availableHeight, edges) {
+  const principals = (columns.find((column) => column.title === "PRINCIPALS") || { nodes: [] }).nodes;
+  const resourceColumn = columns.find((column) => column.groups) || { groups: [], nodes: [] };
+  const pack = AuditGraphLayout.chooseOverviewPack(resourceColumn.groups || [], availableHeight, availableWidth);
+  const metrics = pack.metrics;
+  const resourceColumns = pack.packed;
+  const columnCount = 1 + resourceColumns.length;
+  const width = Math.max(
+    pack.padX * 2 + columnCount * pack.nodeW + Math.max(columnCount - 1, 0) * pack.gutter,
+    availableWidth || 0,
+  );
+  const gutter = columnCount > 1
+    ? (width - pack.padX * 2 - columnCount * pack.nodeW) / (columnCount - 1)
+    : pack.gutter;
+  const height = Math.max(pack.height, metrics.padTop + principals.length * (metrics.nodeH + metrics.rowGap));
   const positions = {};
   const columnX = [];
-  columns.forEach((column, columnIndex) => {
-    const x = ((columnIndex + 1) * width) / (columns.length + 1);
+  const headers = [];
+  const drawColumns = [{ title: "PRINCIPALS", nodes: principals }];
+
+  const principalX = pack.padX + pack.nodeW / 2;
+  columnX.push(principalX);
+
+  resourceColumns.forEach((groups, resourceIndex) => {
+    const columnIndex = resourceIndex + 1;
+    const x = pack.padX + pack.nodeW / 2 + columnIndex * (pack.nodeW + gutter);
     columnX.push(x);
+    drawColumns.push({
+      title: resourceIndex === 0 ? "RESOURCES" : "",
+      nodes: groups.flatMap((group) => group.nodes),
+      groups,
+    });
+    let cursor = metrics.padTop;
+    groups.forEach((group, groupIndex) => {
+      if (groupIndex) cursor += metrics.groupGap;
+      headers.push({ x, y: cursor + 11, text: group.title });
+      cursor += metrics.groupHeader;
+      group.nodes.forEach((node, index) => {
+        positions[node.id] = {
+          x,
+          y: cursor + metrics.nodeH / 2 + index * (metrics.nodeH + metrics.rowGap),
+          node,
+          column: columnIndex,
+        };
+      });
+      cursor += group.nodes.length * metrics.nodeH + Math.max(group.nodes.length - 1, 0) * metrics.rowGap;
+    });
+  });
+
+  const resourceYs = Object.values(positions).map((item) => item.y);
+  const top = (resourceYs.length ? Math.min(...resourceYs) : metrics.padTop + metrics.nodeH / 2);
+  const bottom = (resourceYs.length ? Math.max(...resourceYs) : height - metrics.padBottom - metrics.nodeH / 2);
+  const centered = AuditGraphLayout.centerOnNeighbors(
+    principals,
+    positions,
+    edges || [],
+    metrics.nodeH + metrics.rowGap,
+    top,
+    bottom,
+  );
+  const byId = Object.fromEntries(principals.map((node) => [node.id, node]));
+  centered.forEach((item) => {
+    positions[item.id] = { x: principalX, y: item.y, node: byId[item.id], column: 0 };
+  });
+
+  return {
+    width,
+    height,
+    positions,
+    columnX,
+    headers,
+    nodeW: pack.nodeW,
+    nodeH: metrics.nodeH,
+    singleLine: pack.singleLine,
+    columns: drawColumns,
+  };
+}
+
+function labelLimit(nodeW, base) {
+  return Math.max(14, Math.min(base, Math.floor((nodeW - 44) / 6.4)));
+}
+
+function columnBlockHeight(column) {
+  const rowGap = 16;
+  const groupHeader = 22;
+  const groupGap = 16;
+  if (column.groups && column.groups.length) {
+    return column.groups.reduce((height, group, index) => {
+      const nodes = group.nodes.length * NODE_H + Math.max(group.nodes.length - 1, 0) * rowGap;
+      return height + (index ? groupGap : 0) + groupHeader + nodes;
+    }, 0);
+  }
+  return column.nodes.length * NODE_H + Math.max(column.nodes.length - 1, 0) * rowGap;
+}
+
+function defaultLayout(columns, availableWidth) {
+  const count = Math.max(columns.length, 1);
+  const padX = count >= 4 ? 16 : 28;
+  const rowGap = 16;
+  const groupHeader = 22;
+  const groupGap = 16;
+  const minNode = count >= 4 ? 168 : (count === 3 ? 188 : 196);
+  const minGutter = count >= 4 ? 64 : (count === 3 ? 52 : 72);
+  const usable = Math.max(availableWidth || 0, 0);
+  let nodeW = NODE_W;
+  let gutter = count >= 4 ? 96 : 148;
+  const fitted = padX * 2 + count * nodeW + Math.max(count - 1, 0) * gutter;
+  if (usable && fitted > usable) {
+    gutter = minGutter;
+    nodeW = Math.max(minNode, Math.floor((usable - padX * 2 - Math.max(count - 1, 0) * gutter) / count));
+    const fitNode = Math.floor((usable - padX * 2 - Math.max(count - 1, 0) * gutter) / count);
+    if (usable >= 720 && fitNode < nodeW) nodeW = Math.max(156, fitNode);
+  }
+  const minWidth = padX * 2 + count * nodeW + Math.max(count - 1, 0) * gutter;
+  const width = Math.max(minWidth, usable || minWidth);
+  if (count > 1) gutter = (width - padX * 2 - count * nodeW) / (count - 1);
+  const maxBlock = Math.max(...columns.map(columnBlockHeight), NODE_H);
+  const height = Math.max(560, 56 + maxBlock + 36);
+  const positions = {};
+  const columnX = [];
+  const headers = [];
+  columns.forEach((column, columnIndex) => {
+    const x = padX + nodeW / 2 + columnIndex * (nodeW + gutter);
+    columnX.push(x);
+    const block = columnBlockHeight(column);
+    let cursor = 48 + Math.max((height - 72 - block) / 2, 0);
+    if (column.groups && column.groups.length) {
+      column.groups.forEach((group, groupIndex) => {
+        if (groupIndex) cursor += groupGap;
+        headers.push({ x, y: cursor + 12, text: group.title });
+        cursor += groupHeader;
+        group.nodes.forEach((node, index) => {
+          const y = cursor + NODE_H / 2 + index * (NODE_H + rowGap);
+          positions[node.id] = { x, y, node, column: columnIndex };
+        });
+        cursor += group.nodes.length * NODE_H + Math.max(group.nodes.length - 1, 0) * rowGap;
+      });
+      return;
+    }
     column.nodes.forEach((node, index) => {
-      const y = ((index + 1) * height) / (column.nodes.length + 1);
+      const y = cursor + NODE_H / 2 + index * (NODE_H + rowGap);
       positions[node.id] = { x, y, node, column: columnIndex };
     });
   });
-  return { width, height, positions, columnX };
+  return { width, height, positions, columnX, headers, nodeW };
 }
 
 function impactLayout(columns, availableWidth) {
@@ -484,10 +693,16 @@ function impactLayout(columns, availableWidth) {
   const rowGap = 36;
   const count = Math.max(columns.length, 1);
   const maxRows = Math.max(...columns.map((column) => column.nodes.length), 1);
-  const usable = Math.max(availableWidth, 640) - padX * 2;
-  const gutter = Math.max(108, Math.min(IMPACT_GUTTER, Math.floor(usable * 0.22)));
-  const nodeW = Math.max(148, Math.min(NODE_W, Math.floor((usable - gutter * Math.max(count - 1, 0)) / count)));
-  const width = padX * 2 + count * nodeW + Math.max(count - 1, 0) * gutter;
+  const usable = Math.max(availableWidth, 480) - padX * 2;
+  let gutter = Math.max(84, Math.min(IMPACT_GUTTER, Math.floor(usable * 0.18)));
+  let nodeW = Math.max(160, Math.min(NODE_W, Math.floor((usable - gutter * Math.max(count - 1, 0)) / count)));
+  let width = padX * 2 + count * nodeW + Math.max(count - 1, 0) * gutter;
+  if (availableWidth && width > availableWidth) {
+    const inner = Math.max(availableWidth, 480) - padX * 2;
+    gutter = Math.max(72, Math.min(gutter, Math.floor(inner * 0.16)));
+    nodeW = Math.max(148, Math.floor((inner - gutter * Math.max(count - 1, 0)) / count));
+    width = padX * 2 + count * nodeW + Math.max(count - 1, 0) * gutter;
+  }
   const height = Math.max(560, padTop + maxRows * (NODE_H + rowGap) + 36);
   const positions = {};
   const columnX = [];
@@ -504,20 +719,40 @@ function impactLayout(columns, availableWidth) {
   return { width, height, positions, columnX, nodeW, gutter };
 }
 
-function renderDefaultEdges(edges, positions, mode) {
-  return edges.map((edge) => {
+function renderDefaultEdges(edges, positions, mode, nodeW) {
+  const width = nodeW || NODE_W;
+  const drafts = edges.map((edge) => {
     const from = positions[edge.src];
     const to = positions[edge.dst];
-    if (!from || !to) return "";
-    const midX = (from.x + to.x) / 2;
-    const midY = (from.y + to.y) / 2 - 10;
+    if (!from || !to) return null;
+    const goingRight = from.x <= to.x;
     const structural = edge.rel === "PERFORMED" || edge.rel === "ACTED_ON";
     const label = mode === "overview" || structural
       ? (edge.count > 1 ? `×${edge.count}` : "")
-      : edge.rel.replaceAll("_", " ").toLowerCase();
+      : shortRel(edge.rel);
+    return {
+      edge,
+      from,
+      to,
+      x1: goingRight ? from.x + width / 2 : from.x - width / 2,
+      y1: from.y,
+      x2: goingRight ? to.x - width / 2 : to.x + width / 2,
+      y2: to.y,
+      text: label,
+    };
+  }).filter(Boolean);
+  const labeled = AuditGraphLayout.placeCountLabels(drafts.filter((draft) => draft.text));
+  const labelByEdge = new Map(labeled.map((item) => [item.edge, item]));
+  return drafts.map((draft) => {
+    const label = labelByEdge.get(draft.edge);
+    const badgeWidth = label ? Math.max(28, label.text.length * 6.2 + 10) : 0;
+    const badge = label ? `
+      <rect class="edge-count-bg" x="${label.x - badgeWidth / 2}" y="${label.y - 11}" width="${badgeWidth}" height="16" rx="8" />
+      <text class="edge-label" x="${label.x}" y="${label.y + 1}" text-anchor="middle">${escapeHtml(label.text)}</text>
+    ` : "";
     return `
-      <line x1="${from.x}" y1="${from.y}" x2="${to.x}" y2="${to.y}" stroke="#5d7382" stroke-width="1.4" />
-      <text class="edge-label" x="${midX}" y="${midY}" text-anchor="middle">${escapeHtml(label)}</text>
+      <line x1="${draft.x1}" y1="${draft.y1}" x2="${draft.x2}" y2="${draft.y2}" stroke="#5d7382" stroke-width="1.4" />
+      ${badge}
     `;
   }).join("");
 }
@@ -615,89 +850,40 @@ function columnize(nodes, mode, edges) {
       nodes: nodes.filter((node) => (node.depth || 0) === depth)
         .sort((a, b) => a.label.localeCompare(b.label)),
     })).filter((column) => column.nodes.length);
-    return orderImpactColumns(columns, edges || []);
+    return AuditGraphLayout.orderColumnsByBarycentre(columns, edges || []);
   }
   const principals = nodes.filter((node) => node.kind === "Principal")
     .sort((a, b) => a.label.localeCompare(b.label));
   const actions = orderActions(nodes.filter((node) => node.kind === "Action"), principals, edges || []);
-  const resources = orderResources(
-    nodes.filter((node) => node.kind === "Resource"),
-    actions,
-    principals,
-    edges || [],
-    mode,
-  );
+  const resourceNodes = nodes.filter((node) => node.kind === "Resource");
   if (mode === "overview" || !actions.length) {
+    const arranged = AuditGraphLayout.arrangeGroupedColumn(resourceNodes, principals, edges || []);
     return [
-      { title: "PRINCIPALS", nodes: principals },
-      { title: "RESOURCES", nodes: resources },
+      { title: "PRINCIPALS", nodes: arranged.neighbors },
+      { title: "RESOURCES", nodes: arranged.resources, groups: arranged.groups },
     ].filter((column) => column.nodes.length);
   }
-  const focus = resources.find((node) => node.focus);
-  const related = focus ? resources.filter((node) => node.id !== focus.id) : resources;
+  const focus = resourceNodes.find((node) => node.focus);
+  const related = focus ? resourceNodes.filter((node) => node.id !== focus.id) : resourceNodes;
+  const arranged = AuditGraphLayout.arrangeGroupedColumn(
+    focus ? related : resourceNodes,
+    actions,
+    (edges || []).filter((edge) => edge.rel === "ACTED_ON"),
+    false,
+  );
   const columns = [
     { title: "PRINCIPALS", nodes: principals },
     { title: "ACTIONS", nodes: actions },
   ];
   if (focus) {
     columns.push({ title: "RESOURCE", nodes: [focus] });
-    if (related.length) columns.push({ title: "CONNECTED", nodes: related });
+    if (arranged.resources.length) {
+      columns.push({ title: "CONNECTED", nodes: arranged.resources, groups: arranged.groups });
+    }
   } else {
-    columns.push({ title: "RESOURCES", nodes: resources });
+    columns.push({ title: "RESOURCES", nodes: arranged.resources, groups: arranged.groups });
   }
   return columns.filter((column) => column.nodes.length);
-}
-
-function orderImpactColumns(columns, edges) {
-  const rank = {};
-  columns.forEach((column, columnIndex) => {
-    column.nodes.forEach((node, index) => {
-      rank[node.id] = index;
-    });
-    if (columnIndex === 0) return;
-    const previous = columns[columnIndex - 1];
-    const neighborRank = {};
-    edges.forEach((edge) => {
-      const left = previous.nodes.find((node) => node.id === edge.src || node.id === edge.dst);
-      const right = column.nodes.find((node) => node.id === edge.src || node.id === edge.dst);
-      if (!left || !right) return;
-      const current = neighborRank[right.id];
-      const next = rank[left.id] ?? 99;
-      if (current === undefined || next < current) neighborRank[right.id] = next;
-    });
-    column.nodes.sort((a, b) => (
-      (neighborRank[a.id] ?? 99) - (neighborRank[b.id] ?? 99) || a.label.localeCompare(b.label)
-    ));
-    column.nodes.forEach((node, index) => {
-      rank[node.id] = index;
-    });
-  });
-  return columns;
-}
-
-function orderResources(resources, actions, principals, edges, mode) {
-  const focus = resources.filter((node) => node.focus);
-  const rest = resources.filter((node) => !node.focus);
-  if (mode === "overview" || !actions.length) {
-    const principalRank = Object.fromEntries(principals.map((node, index) => [node.id, index]));
-    const rank = {};
-    edges.forEach((edge) => {
-      const current = rank[edge.dst];
-      const next = principalRank[edge.src] ?? 99;
-      if (current === undefined || next < current) rank[edge.dst] = next;
-    });
-    return rest.sort((a, b) => (rank[a.id] ?? 99) - (rank[b.id] ?? 99) || a.label.localeCompare(b.label));
-  }
-  const actionRank = Object.fromEntries(actions.map((node, index) => [node.id, index]));
-  const rank = {};
-  edges.forEach((edge) => {
-    if (edge.rel !== "ACTED_ON") return;
-    const current = rank[edge.dst];
-    const next = actionRank[edge.src] ?? 99;
-    if (current === undefined || next < current) rank[edge.dst] = next;
-  });
-  rest.sort((a, b) => (rank[a.id] ?? 99) - (rank[b.id] ?? 99) || a.label.localeCompare(b.label));
-  return focus.concat(rest);
 }
 
 function orderActions(actions, principals, edges) {
@@ -891,9 +1077,8 @@ function nodeColor(node) {
   return "#7dcea0";
 }
 
-function shortLabel(value, limit = 18) {
-  const text = String(value || "");
-  return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+function shortLabel(value, limit = LABEL_CHARS) {
+  return AuditGraphLayout.shortLabel(value, limit);
 }
 
 function asOfChanged(history) {

@@ -46,6 +46,10 @@ Useful views:
 
 ![Overview of the synthetic audit graph](docs/images/overview.png)
 
+The same overview still fits a 1024-wide window.
+
+![Overview at 1024 pixels wide](docs/images/overview-1024.png)
+
 ![Everything bob did in the sample account](docs/images/principal-activity.png)
 
 ![Who touched the web security group](docs/images/resource-touch.png)

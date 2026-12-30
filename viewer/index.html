@@ -19,8 +19,12 @@
     </div>
   </header>
 
-  <main class="layout">
-    <aside class="panel controls">
+  <main class="layout" id="layout">
+    <aside class="panel controls" id="left-panel">
+      <div class="panel-toolbar">
+        <button type="button" class="panel-toggle" id="toggle-left" aria-expanded="true" aria-controls="left-panel-body">Hide controls</button>
+      </div>
+      <div id="left-panel-body" class="panel-body">
       <section id="ask-panel">
         <h2>Ask a question</h2>
         <p class="muted" id="ask-status">Plain-English questions are off until a local model is configured.</p>
@@ -101,6 +105,7 @@
           <li><span class="swatch failed"></span>Failed call</li>
         </ul>
       </section>
+      </div>
     </aside>
 
     <section class="panel graph-panel">
@@ -116,14 +121,20 @@
       </div>
     </section>
 
-    <aside class="panel details">
+    <aside class="panel details" id="right-panel">
+      <div class="panel-toolbar">
+        <button type="button" class="panel-toggle" id="toggle-right" aria-expanded="true" aria-controls="right-panel-body">Hide details</button>
+      </div>
+      <div id="right-panel-body" class="panel-body">
       <div class="panel-head">
         <h2 id="detail-title">Activity</h2>
         <p id="detail-note">Select a question or a node.</p>
       </div>
       <div id="details"></div>
+      </div>
     </aside>
   </main>
+  <script src="graph_layout.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
