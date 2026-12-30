@@ -8,7 +8,10 @@ const state = {
   playTimer: null,
   diffBefore: "",
   diffAfter: "",
+  graph: null,
 };
+
+const PANEL_STATE_KEY = "audit-graph-panels";
 
 const els = {
   summary: document.getElementById("summary"),
@@ -80,6 +83,12 @@ els.impactFocus.addEventListener("change", () => {
 els.impactDepth.addEventListener("change", () => {
   if (state.question === "impact") refresh();
 });
+document.getElementById("toggle-left").addEventListener("click", () => togglePanel("left"));
+document.getElementById("toggle-right").addEventListener("click", () => togglePanel("right"));
+window.addEventListener("resize", () => {
+  if (state.graph) renderGraph(state.graph);
+});
+restorePanels();
 
 init();
 
@@ -419,7 +428,42 @@ const NODE_W = 176;
 const NODE_H = 48;
 const IMPACT_GUTTER = 156;
 
+function restorePanels() {
+  let saved = {};
+  try {
+    saved = JSON.parse(localStorage.getItem(PANEL_STATE_KEY) || "{}");
+  } catch (error) {
+    saved = {};
+  }
+  setPanelCollapsed("left", Boolean(saved.left));
+  setPanelCollapsed("right", Boolean(saved.right));
+}
+
+function togglePanel(side) {
+  const layout = document.getElementById("layout");
+  const collapsed = layout.classList.contains(`${side}-collapsed`);
+  setPanelCollapsed(side, !collapsed);
+  localStorage.setItem(
+    PANEL_STATE_KEY,
+    JSON.stringify({
+      left: layout.classList.contains("left-collapsed"),
+      right: layout.classList.contains("right-collapsed"),
+    }),
+  );
+  if (state.graph) renderGraph(state.graph);
+}
+
+function setPanelCollapsed(side, collapsed) {
+  const layout = document.getElementById("layout");
+  const button = document.getElementById(side === "left" ? "toggle-left" : "toggle-right");
+  layout.classList.toggle(`${side}-collapsed`, collapsed);
+  button.setAttribute("aria-expanded", collapsed ? "false" : "true");
+  if (side === "left") button.textContent = collapsed ? "Show controls" : "Hide controls";
+  else button.textContent = collapsed ? "Show details" : "Hide details";
+}
+
 function renderGraph(graph) {
+  state.graph = graph;
   const nodes = graph.nodes || [];
   const edges = graph.edges || [];
   if (!nodes.length) {

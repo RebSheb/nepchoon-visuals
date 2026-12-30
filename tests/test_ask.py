@@ -132,6 +132,13 @@ def test_viewer_escapes_model_output():
     html = (ROOT / "viewer" / "index.html").read_text()
     assert 'id="ask-panel"' in html
     assert 'id="ask-question"' in html
+    assert 'id="toggle-left"' in html
+    assert 'id="toggle-right"' in html
+    source = (ROOT / "viewer" / "app.js").read_text()
+    assert "audit-graph-panels" in source
+    css = (ROOT / "viewer" / "styles.css").read_text()
+    assert "left-collapsed" in css
+    assert "max-width: 1100px" in css
     css = (ROOT / "viewer" / "styles.css").read_text()
     assert "textarea { font: inherit; color: inherit; }" in css
     assert ".controls textarea::placeholder" in css
