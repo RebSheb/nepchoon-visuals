@@ -22,3 +22,72 @@ def test_short_label_keeps_the_distinctive_end():
     bucket = _layout("layout.shortLabel('synthetic-audit-artifacts-111122223333', 24)")
     assert bucket.endswith("111122223333")
     assert bucket.startswith("synt")
+
+
+def test_resources_group_by_service():
+    groups = _layout(
+        """layout.groupResources([
+          {id: 'p', label: 'Admin', subtitle: 'IAM::Policy'},
+          {id: 'b', label: 'logs', subtitle: 'S3::Bucket'},
+          {id: 'v', label: 'vpc', subtitle: 'EC2::VPC'},
+          {id: 'f', label: 'fn', subtitle: 'Lambda::Function'},
+          {id: 'd', label: 'db', subtitle: 'RDS::DBInstance'},
+          {id: 't', label: 'trail', subtitle: 'CloudTrail::Trail'},
+          {id: 'x', label: 'other', subtitle: 'Unknown'}
+        ]).map((group) => [group.title, group.nodes.map((node) => node.id)])"""
+    )
+    assert groups == [
+        ["IAM", ["p"]],
+        ["S3", ["b"]],
+        ["EC2 / VPC", ["v"]],
+        ["Lambda", ["f"]],
+        ["RDS", ["d"]],
+        ["CloudTrail", ["t"]],
+        ["Other", ["x"]],
+    ]
+
+
+def test_barycentre_order_reduces_crossings():
+    payload = _layout(
+        """(() => {
+          const principals = [
+            {id: 'alice', label: 'alice'},
+            {id: 'bob', label: 'bob'}
+          ];
+          const resources = [
+            {id: 'bob-bucket', label: 'bob-bucket', subtitle: 'S3::Bucket'},
+            {id: 'alice-policy', label: 'alice-policy', subtitle: 'IAM::Policy'}
+          ];
+          const edges = [
+            {src: 'alice', dst: 'alice-policy'},
+            {src: 'bob', dst: 'bob-bucket'}
+          ];
+          const before = layout.countCrossings(principals, resources, edges);
+          const arranged = layout.arrangeGroupedColumn(resources, principals, edges);
+          const after = layout.countCrossings(arranged.neighbors, arranged.resources, edges);
+          return {
+            before,
+            after,
+            principals: arranged.neighbors.map((node) => node.id),
+            resources: arranged.resources.map((node) => node.id),
+            groups: arranged.groups.map((group) => group.title)
+          };
+        })()"""
+    )
+    assert payload["before"] == 1
+    assert payload["after"] == 0
+    assert payload["groups"] == ["IAM", "S3"]
+    assert payload["resources"] == ["alice-policy", "bob-bucket"]
+    assert payload["principals"][0] == "alice"
+
+
+def test_count_labels_sit_off_the_line():
+    placed = _layout(
+        """layout.placeCountLabels([
+          {x1: 0, y1: 40, x2: 200, y2: 40, text: '×2'},
+          {x1: 0, y1: 44, x2: 200, y2: 48, text: '×3'}
+        ])"""
+    )
+    assert placed[0]["y"] != 40
+    assert abs(placed[0]["y"] - placed[1]["y"]) >= 14
+    assert placed[0]["x"] > 100
