@@ -425,7 +425,7 @@ function renderSummary(summary) {
 }
 
 const NODE_W = 248;
-const NODE_H = 52;
+const NODE_H = 60;
 const IMPACT_GUTTER = 156;
 const LABEL_CHARS = 30;
 const SUBTITLE_CHARS = 34;
@@ -474,7 +474,7 @@ function renderGraph(graph) {
   }
   const columns = columnize(nodes, graph.mode, edges);
   const impact = graph.mode === "impact";
-  const availableWidth = Math.max(els.graph.clientWidth - 8, 640);
+  const availableWidth = Math.max(els.graph.clientWidth - 8, 320);
   const layout = impact
     ? impactLayout(columns, availableWidth)
     : defaultLayout(columns, availableWidth);
@@ -498,13 +498,19 @@ function renderGraph(graph) {
     const stroke = node.focus ? "#ffffff" : color;
     const typeName = node.subtitle || node.kind;
     const tip = `${node.label} · ${typeName}`;
+    const lines = AuditGraphLayout.wrapLabel(node.label, labelLimit(nodeW, LABEL_CHARS));
+    const labelSvg = lines.map((line, index) => {
+      const lineY = lines.length === 1 ? y - 4 : y - 10 + index * 13;
+      return `<text x="${x - nodeW / 2 + 30}" y="${lineY}" fill="#e7eef3" font-size="12">${escapeHtml(line)}</text>`;
+    }).join("");
+    const subY = lines.length === 1 ? y + 14 : y + 18;
     return `
       <g class="node-card" data-id="${escapeHtml(node.id)}" data-kind="${node.kind}" title="${escapeHtml(tip)}">
         <title>${escapeHtml(tip)}</title>
         <rect x="${x - nodeW / 2}" y="${y - NODE_H / 2}" width="${nodeW}" height="${NODE_H}" rx="10" fill="#132028" stroke="${stroke}" stroke-width="${node.focus ? 2.4 : 1.4}" />
         <circle cx="${x - nodeW / 2 + 16}" cy="${y}" r="6" fill="${color}" />
-        <text x="${x - nodeW / 2 + 30}" y="${y - 4}" fill="#e7eef3" font-size="13">${escapeHtml(shortLabel(node.label, LABEL_CHARS))}</text>
-        <text x="${x - nodeW / 2 + 30}" y="${y + 14}" fill="#9aadb8" font-size="11">${escapeHtml(shortLabel(typeName, SUBTITLE_CHARS))}</text>
+        ${labelSvg}
+        <text x="${x - nodeW / 2 + 30}" y="${subY}" fill="#9aadb8" font-size="11">${escapeHtml(shortLabel(typeName, labelLimit(nodeW, SUBTITLE_CHARS)))}</text>
       </g>
     `;
   }).join("");
@@ -513,6 +519,10 @@ function renderGraph(graph) {
   els.graph.querySelectorAll(".node-card").forEach((node) => {
     node.addEventListener("click", () => focusNode(node.dataset.id, node.dataset.kind));
   });
+}
+
+function labelLimit(nodeW, base) {
+  return Math.max(14, Math.min(base, Math.floor((nodeW - 44) / 6.4)));
 }
 
 function columnBlockHeight(column) {
@@ -529,22 +539,33 @@ function columnBlockHeight(column) {
 }
 
 function defaultLayout(columns, availableWidth) {
-  const padX = 28;
-  const baseGutter = 148;
+  const count = Math.max(columns.length, 1);
+  const padX = count >= 4 ? 16 : 28;
   const rowGap = 16;
   const groupHeader = 22;
   const groupGap = 16;
-  const count = Math.max(columns.length, 1);
-  const minWidth = padX * 2 + count * NODE_W + Math.max(count - 1, 0) * baseGutter;
-  const width = Math.max(minWidth, availableWidth || minWidth);
-  const gutter = count > 1 ? (width - padX * 2 - count * NODE_W) / (count - 1) : baseGutter;
+  const minNode = count >= 4 ? 168 : (count === 3 ? 188 : 196);
+  const minGutter = count >= 4 ? 64 : (count === 3 ? 52 : 72);
+  const usable = Math.max(availableWidth || 0, 0);
+  let nodeW = NODE_W;
+  let gutter = count >= 4 ? 96 : 148;
+  const fitted = padX * 2 + count * nodeW + Math.max(count - 1, 0) * gutter;
+  if (usable && fitted > usable) {
+    gutter = minGutter;
+    nodeW = Math.max(minNode, Math.floor((usable - padX * 2 - Math.max(count - 1, 0) * gutter) / count));
+    const fitNode = Math.floor((usable - padX * 2 - Math.max(count - 1, 0) * gutter) / count);
+    if (usable >= 720 && fitNode < nodeW) nodeW = Math.max(156, fitNode);
+  }
+  const minWidth = padX * 2 + count * nodeW + Math.max(count - 1, 0) * gutter;
+  const width = Math.max(minWidth, usable || minWidth);
+  if (count > 1) gutter = (width - padX * 2 - count * nodeW) / (count - 1);
   const maxBlock = Math.max(...columns.map(columnBlockHeight), NODE_H);
   const height = Math.max(560, 56 + maxBlock + 36);
   const positions = {};
   const columnX = [];
   const headers = [];
   columns.forEach((column, columnIndex) => {
-    const x = padX + NODE_W / 2 + columnIndex * (NODE_W + gutter);
+    const x = padX + nodeW / 2 + columnIndex * (nodeW + gutter);
     columnX.push(x);
     const block = columnBlockHeight(column);
     let cursor = 48 + Math.max((height - 72 - block) / 2, 0);
@@ -566,7 +587,7 @@ function defaultLayout(columns, availableWidth) {
       positions[node.id] = { x, y, node, column: columnIndex };
     });
   });
-  return { width, height, positions, columnX, headers, nodeW: NODE_W };
+  return { width, height, positions, columnX, headers, nodeW };
 }
 
 function impactLayout(columns, availableWidth) {
@@ -575,10 +596,16 @@ function impactLayout(columns, availableWidth) {
   const rowGap = 36;
   const count = Math.max(columns.length, 1);
   const maxRows = Math.max(...columns.map((column) => column.nodes.length), 1);
-  const usable = Math.max(availableWidth, 640) - padX * 2;
-  const gutter = Math.max(108, Math.min(IMPACT_GUTTER, Math.floor(usable * 0.22)));
-  const nodeW = Math.max(176, Math.min(NODE_W, Math.floor((usable - gutter * Math.max(count - 1, 0)) / count)));
-  const width = padX * 2 + count * nodeW + Math.max(count - 1, 0) * gutter;
+  const usable = Math.max(availableWidth, 480) - padX * 2;
+  let gutter = Math.max(84, Math.min(IMPACT_GUTTER, Math.floor(usable * 0.18)));
+  let nodeW = Math.max(160, Math.min(NODE_W, Math.floor((usable - gutter * Math.max(count - 1, 0)) / count)));
+  let width = padX * 2 + count * nodeW + Math.max(count - 1, 0) * gutter;
+  if (availableWidth && width > availableWidth) {
+    const inner = Math.max(availableWidth, 480) - padX * 2;
+    gutter = Math.max(72, Math.min(gutter, Math.floor(inner * 0.16)));
+    nodeW = Math.max(148, Math.floor((inner - gutter * Math.max(count - 1, 0)) / count));
+    width = padX * 2 + count * nodeW + Math.max(count - 1, 0) * gutter;
+  }
   const height = Math.max(560, padTop + maxRows * (NODE_H + rowGap) + 36);
   const positions = {};
   const columnX = [];
@@ -605,7 +632,7 @@ function renderDefaultEdges(edges, positions, mode, nodeW) {
     const structural = edge.rel === "PERFORMED" || edge.rel === "ACTED_ON";
     const label = mode === "overview" || structural
       ? (edge.count > 1 ? `×${edge.count}` : "")
-      : edge.rel.replaceAll("_", " ").toLowerCase();
+      : shortRel(edge.rel);
     return {
       edge,
       from,

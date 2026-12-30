@@ -81,6 +81,18 @@ def test_barycentre_order_reduces_crossings():
     assert payload["principals"][0] == "alice"
 
 
+def test_wrap_label_keeps_a_long_action_name_readable():
+    lines = _layout("layout.wrapLabel('AuthorizeSecurityGroupIngress', 20)")
+    assert "".join(lines) == "AuthorizeSecurityGroupIngress"
+    assert all(len(line) <= 20 for line in lines)
+    assert lines[0] in {"Authorize", "AuthorizeSecurity"}
+    bucket = _layout("layout.wrapLabel('synthetic-audit-artifacts-111122223333', 24)")
+    assert "".join(bucket) == "synthetic-audit-artifacts-111122223333"
+    assert bucket[0].endswith("-")
+    short = _layout("layout.wrapLabel('web-sg', 20)")
+    assert short == ["web-sg"]
+
+
 def test_count_labels_sit_off_the_line():
     placed = _layout(
         """layout.placeCountLabels([

@@ -5,6 +5,32 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   const GROUP_ORDER = ["IAM", "S3", "EC2 / VPC", "Lambda", "RDS", "CloudTrail", "Other"];
 
+  function wrapLabel(value, limit) {
+    const text = String(value || "");
+    const cap = Math.max(limit || 30, 8);
+    if (text.length <= cap) return [text];
+    const mid = Math.ceil(text.length / 2);
+    let breakAt = -1;
+    const boundary = (index) => {
+      const prev = text[index - 1] || "";
+      const next = text[index] || "";
+      return "-_/.:".includes(prev) || (prev === prev.toLowerCase() && next === next.toUpperCase() && next !== next.toLowerCase());
+    };
+    for (let index = mid; index >= 4; index -= 1) {
+      if (boundary(index)) { breakAt = index; break; }
+    }
+    if (breakAt < 0) {
+      for (let index = mid + 1; index < text.length - 3; index += 1) {
+        if (boundary(index)) { breakAt = index; break; }
+      }
+    }
+    if (breakAt < 0) breakAt = Math.min(cap, mid);
+    const first = text.slice(0, breakAt);
+    const second = text.slice(breakAt);
+    if (first.length <= cap && second.length <= cap) return [first, second];
+    return [first.slice(0, cap), shortLabel(second, cap)];
+  }
+
   function shortLabel(value, limit) {
     const text = String(value || "");
     const cap = limit || 30;
@@ -129,8 +155,8 @@
       const dx = item.x2 - item.x1;
       const dy = item.y2 - item.y1;
       const length = Math.hypot(dx, dy) || 1;
-      const along = 0.78;
-      const offset = 12;
+      const along = item.text && String(item.text).startsWith("×") ? 0.78 : 0.5;
+      const offset = item.text && String(item.text).startsWith("×") ? 12 : 0;
       return {
         ...item,
         x: item.x1 + dx * along + (-dy / length) * offset,
@@ -174,6 +200,7 @@
   return {
     GROUP_ORDER,
     shortLabel,
+    wrapLabel,
     resourceGroup,
     groupResources,
     neighborMap,
