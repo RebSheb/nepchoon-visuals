@@ -277,6 +277,35 @@
     return fallback;
   }
 
+  function centerOnNeighbors(nodes, positions, edges, gap, top, bottom) {
+    const neighbors = neighborMap(edges);
+    const items = (nodes || []).map((node, index) => {
+      const ys = (neighbors[node.id] || [])
+        .map((id) => positions[id] && positions[id].y)
+        .filter((y) => y !== undefined);
+      const target = ys.length
+        ? ys.reduce((sum, y) => sum + y, 0) / ys.length
+        : (top + bottom) / 2;
+      return { id: node.id, target, index };
+    }).sort((a, b) => a.target - b.target || a.index - b.index);
+
+    const placed = [];
+    items.forEach((item) => {
+      const minY = placed.length ? placed[placed.length - 1].y + gap : top;
+      placed.push({ id: item.id, y: Math.max(item.target, minY) });
+    });
+    if (!placed.length) return placed;
+    if (placed[placed.length - 1].y > bottom) {
+      const overflow = placed[placed.length - 1].y - bottom;
+      placed.forEach((item) => { item.y -= overflow; });
+    }
+    if (placed[0].y < top) {
+      const shift = top - placed[0].y;
+      placed.forEach((item) => { item.y += shift; });
+    }
+    return placed;
+  }
+
   function countCrossings(left, right, edges) {
     const leftRank = rankMap(left);
     const rightRank = rankMap(right);
@@ -316,5 +345,6 @@
     packedHeight,
     splitGroupsIntoColumns,
     chooseOverviewPack,
+    centerOnNeighbors,
   };
 });

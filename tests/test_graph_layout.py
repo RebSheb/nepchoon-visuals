@@ -134,6 +134,23 @@ def test_overview_pack_fits_the_sample_graph_in_a_short_panel():
     ]
 
 
+def test_principals_centre_on_the_resources_they_touch():
+    placed = _layout(
+        """layout.centerOnNeighbors(
+          [{id: 'alice'}, {id: 'bob'}],
+          {top: {y: 40}, mid: {y: 80}, low: {y: 200}},
+          [{src: 'alice', dst: 'top'}, {src: 'alice', dst: 'mid'}, {src: 'bob', dst: 'low'}],
+          58,
+          40,
+          200
+        )"""
+    )
+    by_id = {item["id"]: item["y"] for item in placed}
+    assert by_id["alice"] == 60
+    assert by_id["bob"] == 200
+    assert by_id["bob"] - by_id["alice"] >= 58
+
+
 def test_count_labels_sit_off_the_line():
     placed = _layout(
         """layout.placeCountLabels([

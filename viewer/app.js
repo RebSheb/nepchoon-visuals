@@ -479,7 +479,7 @@ function renderGraph(graph) {
   const layout = impact
     ? impactLayout(columns, availableWidth)
     : (graph.mode === "overview"
-      ? overviewLayout(columns, availableWidth, availableHeight)
+      ? overviewLayout(columns, availableWidth, availableHeight, edges)
       : defaultLayout(columns, availableWidth));
   const positions = layout.positions;
   const nodeW = layout.nodeW || NODE_W;
@@ -540,7 +540,7 @@ function graphAvailableHeight() {
   return Math.max(window.innerHeight - graphTop - timelineHeight - 28, 260);
 }
 
-function overviewLayout(columns, availableWidth, availableHeight) {
+function overviewLayout(columns, availableWidth, availableHeight, edges) {
   const principals = (columns.find((column) => column.title === "PRINCIPALS") || { nodes: [] }).nodes;
   const resourceColumn = columns.find((column) => column.groups) || { groups: [], nodes: [] };
   const pack = AuditGraphLayout.chooseOverviewPack(resourceColumn.groups || [], availableHeight, availableWidth);
@@ -562,16 +562,6 @@ function overviewLayout(columns, availableWidth, availableHeight) {
 
   const principalX = pack.padX + pack.nodeW / 2;
   columnX.push(principalX);
-  const principalBlock = principals.length * metrics.nodeH + Math.max(principals.length - 1, 0) * metrics.rowGap;
-  const principalStart = metrics.padTop + Math.max((height - metrics.padTop - metrics.padBottom - principalBlock) / 2, 0);
-  principals.forEach((node, index) => {
-    positions[node.id] = {
-      x: principalX,
-      y: principalStart + metrics.nodeH / 2 + index * (metrics.nodeH + metrics.rowGap),
-      node,
-      column: 0,
-    };
-  });
 
   resourceColumns.forEach((groups, resourceIndex) => {
     const columnIndex = resourceIndex + 1;
@@ -597,6 +587,22 @@ function overviewLayout(columns, availableWidth, availableHeight) {
       });
       cursor += group.nodes.length * metrics.nodeH + Math.max(group.nodes.length - 1, 0) * metrics.rowGap;
     });
+  });
+
+  const resourceYs = Object.values(positions).map((item) => item.y);
+  const top = (resourceYs.length ? Math.min(...resourceYs) : metrics.padTop + metrics.nodeH / 2);
+  const bottom = (resourceYs.length ? Math.max(...resourceYs) : height - metrics.padBottom - metrics.nodeH / 2);
+  const centered = AuditGraphLayout.centerOnNeighbors(
+    principals,
+    positions,
+    edges || [],
+    metrics.nodeH + metrics.rowGap,
+    top,
+    bottom,
+  );
+  const byId = Object.fromEntries(principals.map((node) => [node.id, node]));
+  centered.forEach((item) => {
+    positions[item.id] = { x: principalX, y: item.y, node: byId[item.id], column: 0 };
   });
 
   return {
