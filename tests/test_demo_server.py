@@ -204,9 +204,53 @@ def test_import_caps_decompressed_gzip():
             },
         )
         assert status == 200
-        assert payload["counts"]["malformed"] >= 1
+        assert payload["counts"]["oversized"] >= 1
         assert payload["counts"]["stored"] == 0
+        assert "bomb.json.gz" in payload["oversizedFiles"]
         assert payload["summary"]["actions"] == 0
+    finally:
+        server.shutdown()
+        server.server_close()
+        store.close()
+
+
+def test_import_reports_skipped_digest_and_oversized_upload(tmp_path):
+    store = SqliteStore(":memory:")
+    server = _start(store)
+    try:
+        digest_dir = tmp_path / "logs"
+        digest = digest_dir / "CloudTrail-Digest" / "digest.json"
+        digest.parent.mkdir(parents=True)
+        digest.write_text('{"digestPublicKeyFingerprint":"abc"}')
+        (digest_dir / "readme.txt").write_text("skip me")
+        status, payload = _request(
+            server,
+            "POST",
+            "/api/import",
+            {"path": str(digest_dir)},
+        )
+        assert status == 200
+        assert payload["counts"]["skipped"] >= 2
+        assert any("digest.json" in name for name in payload["skippedFiles"])
+        assert "readme.txt" in payload["skippedFiles"]
+
+        bomb = gzip.compress(b'{"Records":[]}' + b"0" * (MAX_DECOMPRESSED_BYTES + 64))
+        status, oversized = _request(
+            server,
+            "POST",
+            "/api/import",
+            {
+                "files": [
+                    {
+                        "name": "bomb.json.gz",
+                        "content": base64.b64encode(bomb).decode("ascii"),
+                    }
+                ]
+            },
+        )
+        assert status == 200
+        assert oversized["counts"]["oversized"] >= 1
+        assert "bomb.json.gz" in oversized["oversizedFiles"]
     finally:
         server.shutdown()
         server.server_close()
@@ -218,11 +262,10 @@ def test_aws_mode_is_read_only_and_does_not_import():
     try:
         status, source = _request(server, "GET", "/api/source")
         assert status == 200
-        assert source == {
-            "mode": "aws",
-            "readOnly": True,
-            "queryUrl": "https://abc123.lambda-url.us-east-1.on.aws",
-        }
+        assert source["mode"] == "aws"
+        assert source["readOnly"] is True
+        assert source["queryUrl"] == "https://abc123.lambda-url.us-east-1.on.aws"
+        assert source["ask"]["enabled"] is False
         status, payload = _request(server, "POST", "/api/import", {"path": "sample_data"})
         assert status == 405
         assert "read-only" in payload["error"]

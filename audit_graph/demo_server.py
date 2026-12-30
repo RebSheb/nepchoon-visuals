@@ -11,9 +11,17 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from audit_graph import query
+from audit_graph.ask import (
+    AskConfig,
+    AskError,
+    AwsQueryBackend,
+    LocalQueryBackend,
+    ask_question,
+)
 from audit_graph.aws_query import AwsQueryError, fetch_query
 from audit_graph.ingest import (
     MAX_COMPRESSED_BYTES,
+    MAX_REPORTED_FILES,
     PayloadTooLarge,
     ingest_log_bytes,
     ingest_path,
@@ -23,6 +31,7 @@ from audit_graph.store import GraphStore
 
 VIEWER_DIR = Path(__file__).resolve().parents[1] / "viewer"
 MAX_IMPORT_BYTES = 20 * 1024 * 1024
+MAX_ASK_BYTES = 16 * 1024
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
 
@@ -33,6 +42,7 @@ class AuditRequestHandler(SimpleHTTPRequestHandler):
     aws_region = ""
     include_read_only = False
     bind_host = "127.0.0.1"
+    ask_config = AskConfig()
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(VIEWER_DIR), **kwargs)
@@ -64,6 +74,9 @@ class AuditRequestHandler(SimpleHTTPRequestHandler):
             return
         length = self._content_length()
         if length is None:
+            return
+        if parsed.path == "/api/ask" and length > MAX_ASK_BYTES:
+            self._reject(413, "question is too large")
             return
         body = self.rfile.read(length) if length else b""
         self._handle_api("POST", parsed.path, parse_qs(parsed.query), body)
@@ -139,6 +152,10 @@ class AuditRequestHandler(SimpleHTTPRequestHandler):
                 self._write_html(200, render_report_html(report))
                 return
 
+            if path == "/api/ask":
+                self._handle_ask(method, body)
+                return
+
             if self.aws_query_url:
                 if path == "/api/source" and method == "GET":
                     self._write_json(
@@ -147,6 +164,7 @@ class AuditRequestHandler(SimpleHTTPRequestHandler):
                             "mode": "aws",
                             "readOnly": True,
                             "queryUrl": self.aws_query_url,
+                            "ask": self.ask_config.public(),
                         },
                     )
                     return
@@ -165,6 +183,8 @@ class AuditRequestHandler(SimpleHTTPRequestHandler):
             with self.store_lock:
                 payload = self._route_local(method, path, params, body)
             self._write_json(200, payload)
+        except AskError as exc:
+            self._write_json(exc.status, {"error": str(exc)})
         except AwsQueryError as exc:
             self._write_json(502, {"error": str(exc)})
         except Exception as exc:
@@ -183,7 +203,11 @@ class AuditRequestHandler(SimpleHTTPRequestHandler):
         if method != "GET":
             return {"error": "unsupported method"}
         if path == "/api/source":
-            return {"mode": "local", "readOnly": False}
+            return {
+                "mode": "local",
+                "readOnly": False,
+                "ask": self.ask_config.public(),
+            }
         if path == "/api/summary":
             return query.summary(store)
         if path == "/api/principals":
@@ -234,6 +258,42 @@ class AuditRequestHandler(SimpleHTTPRequestHandler):
                 end,
             )
         return {"error": f"unknown path {path}"}
+
+    def _handle_ask(self, method: str, body: bytes) -> None:
+        if method != "POST":
+            self._write_json(405, {"error": "ask accepts POST only"})
+            return
+        if not self.ask_config.enabled:
+            self._write_json(
+                503,
+                {
+                    "error": "plain-English questions are off until a model base URL and model name are set"
+                },
+            )
+            return
+        try:
+            payload = json.loads(body.decode("utf-8") or "{}")
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._write_json(400, {"error": "ask request must be JSON"})
+            return
+        if not isinstance(payload, dict):
+            self._write_json(400, {"error": "ask request must be JSON"})
+            return
+        if self.aws_query_url:
+            backend = AwsQueryBackend(self.aws_query_url, self.aws_region)
+        else:
+            if self.store is None:
+                self._write_json(500, {"error": "no local graph is loaded"})
+                return
+            backend = LocalQueryBackend(self.store, self.store_lock)
+        result = ask_question(
+            self.ask_config,
+            backend,
+            str(payload.get("question") or ""),
+            str(payload.get("start") or ""),
+            str(payload.get("end") or ""),
+        )
+        self._write_json(200, result)
 
     def _export_report(self, params: dict[str, list[str]]) -> dict[str, Any]:
         if self.aws_query_url:
@@ -292,12 +352,19 @@ def serve(
     aws_query_url: str = "",
     aws_region: str = "",
     include_read_only: bool = False,
+    ask_base_url: str = "",
+    ask_model: str = "",
+    ask_api_key: str = "",
+    ask_timeout: float = 180.0,
 ) -> ThreadingHTTPServer:
     AuditRequestHandler.store = store
     AuditRequestHandler.aws_query_url = aws_query_url
     AuditRequestHandler.aws_region = aws_region
     AuditRequestHandler.include_read_only = include_read_only
     AuditRequestHandler.bind_host = host
+    AuditRequestHandler.ask_config = AskConfig(
+        ask_base_url, ask_model, ask_api_key, ask_timeout
+    )
     return ThreadingHTTPServer((host, port), AuditRequestHandler)
 
 
@@ -309,15 +376,24 @@ def _import_local(store: GraphStore, body: bytes, include_read_only: bool) -> di
     except json.JSONDecodeError:
         return {"error": "import request must be JSON"}
 
-    counts = {"stored": 0, "duplicate": 0, "skipped": 0, "malformed": 0}
+    counts = {"stored": 0, "duplicate": 0, "skipped": 0, "malformed": 0, "oversized": 0}
     imported: list[str] = []
+    file_report = {"skippedFiles": [], "oversizedFiles": []}
 
     raw_path = (payload.get("path") or "").strip()
     if raw_path:
         path = Path(raw_path).expanduser()
         if not path.exists():
             return {"error": f"path not found: {path}"}
-        _merge_counts(counts, ingest_path(store, path, include_read_only=include_read_only))
+        _merge_counts(
+            counts,
+            ingest_path(
+                store,
+                path,
+                include_read_only=include_read_only,
+                file_report=file_report,
+            ),
+        )
         imported.append(str(path))
 
     for item in payload.get("files") or []:
@@ -331,16 +407,28 @@ def _import_local(store: GraphStore, body: bytes, include_read_only: bool) -> di
             counts["malformed"] += 1
             continue
         if len(data) > MAX_COMPRESSED_BYTES:
-            counts["malformed"] += 1
+            counts["oversized"] += 1
+            _note_import_file(file_report, "oversizedFiles", name)
             imported.append(name)
             continue
         try:
-            _merge_counts(
-                counts,
-                ingest_log_bytes(store, data, include_read_only=include_read_only),
+            file_counts = ingest_log_bytes(
+                store, data, include_read_only=include_read_only
             )
         except PayloadTooLarge:
-            counts["malformed"] += 1
+            counts["oversized"] += 1
+            _note_import_file(file_report, "oversizedFiles", name)
+            imported.append(name)
+            continue
+        _merge_counts(counts, file_counts)
+        if file_counts.get("oversized"):
+            _note_import_file(file_report, "oversizedFiles", name)
+        elif (
+            file_counts.get("skipped")
+            and not file_counts.get("stored")
+            and not file_counts.get("duplicate")
+        ):
+            _note_import_file(file_report, "skippedFiles", name)
         imported.append(name)
 
     if not imported:
@@ -348,6 +436,8 @@ def _import_local(store: GraphStore, body: bytes, include_read_only: bool) -> di
     return {
         "imported": ", ".join(imported),
         "counts": counts,
+        "skippedFiles": file_report["skippedFiles"][:MAX_REPORTED_FILES],
+        "oversizedFiles": file_report["oversizedFiles"][:MAX_REPORTED_FILES],
         "summary": query.summary(store),
     }
 
@@ -355,6 +445,13 @@ def _import_local(store: GraphStore, body: bytes, include_read_only: bool) -> di
 def _merge_counts(target: dict[str, int], extra: dict[str, int]) -> None:
     for key, value in extra.items():
         target[key] = target.get(key, 0) + value
+
+
+def _note_import_file(file_report: dict[str, list[str]], key: str, name: str) -> None:
+    names = file_report.setdefault(key, [])
+    clipped = name.replace("\\", "/").split("/")[-1][:120]
+    if clipped and clipped not in names and len(names) < MAX_REPORTED_FILES:
+        names.append(clipped)
 
 
 def _first(params: dict[str, list[str]], key: str) -> str:

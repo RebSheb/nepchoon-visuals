@@ -21,6 +21,18 @@
 
   <main class="layout">
     <aside class="panel controls">
+      <section id="ask-panel">
+        <h2>Ask a question</h2>
+        <p class="muted" id="ask-status">Plain-English questions are off until a local model is configured.</p>
+        <div id="ask-form" hidden>
+          <label>Plain English
+            <textarea id="ask-question" rows="3" maxlength="2000" placeholder="Who stopped logging, and what else looks unusual?"></textarea>
+          </label>
+          <button id="ask" class="primary" type="button">Ask the local model</button>
+        </div>
+        <div id="ask-answer" hidden></div>
+      </section>
+
       <section id="import-panel">
         <h2>Import logs</h2>
         <label>CloudTrail or Config path

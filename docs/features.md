@@ -21,6 +21,10 @@ import that folder yourself.
 3. In **Import logs**, enter a file or folder path, or choose files.
 4. Select **Import into this graph**.
 
+The import result lists stored, duplicate, skipped, malformed, and
+oversized counts. Digest files, non-log files, and files that exceed the
+size cap are named in that result.
+
 You can also load extra paths at startup:
 
 ```bash
@@ -143,3 +147,65 @@ to AWS.
 ![Export control on the unusual activity view](images/incident-export.png)
 
 ![Exported incident report for the synthetic unusual activity](images/incident-report.png)
+
+## Plain-English questions
+
+You can ask the viewer a question in plain English. A local
+OpenAI-compatible model, such as llama.cpp, Ollama, or LM Studio, answers
+by calling a small set of read-only lookups. Those lookups use the same
+query functions as the rest of the viewer, for the local sample graph or
+for a deployed stack. The model cannot import logs, write graph data, or
+run an arbitrary query.
+
+The model must support OpenAI-style tool calling. A server that ignores
+tools can still reply, but the answer will not be grounded in lookups.
+The question, the tool definitions, and the lookup results are sent to
+whatever endpoint you configure. Point the viewer only at a model server
+you trust.
+
+The feature stays off unless you set both a base URL and a model name.
+The rest of the viewer works without it.
+
+### Use it
+
+1. Start a local model server that speaks the OpenAI chat completions API
+   and supports tool calls.
+2. Start the demo with that server's base URL and model name:
+
+```bash
+python3 demo.py \
+  --ask-base-url http://127.0.0.1:11434/v1 \
+  --ask-model llama3.2
+```
+
+`ASK_BASE_URL`, `ASK_MODEL`, `ASK_API_KEY`, and `ASK_TIMEOUT` do the same
+job. The API key is optional and is never sent to the browser.
+`--ask-timeout` defaults to 180 seconds so a server that unloaded while
+idle has time to reload the model.
+
+3. Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/).
+4. In **Ask a question**, type something like
+   `Who stopped logging, and what else looks unusual?`
+5. Read the answer and the cited records. Select a citation to open the
+   matching principal, resource, unusual, sensitive, or impact view.
+
+The viewer treats log fields as untrusted input and escapes the model's
+answer before drawing it. Reasoning wrapped in `<think>` tags is removed
+from the displayed answer. Citations prefer the records named in that
+answer. Ask requests use the same same-origin checks as import. Local
+model servers often handle one request at a time, so the viewer runs one
+question at a time, waits up to 180 seconds by default for each model
+response, and stops after six lookups. If the model is unreachable or too
+slow, the ask box shows that error and the other views keep working.
+
+The same ask box works when the viewer is reading a deployed stack. The
+local server still talks to your model, and it still queries the stack
+with signed GET requests only.
+
+### Cost
+
+Plain-English questions run against a model on your machine. They do not
+add an AWS resource. When the viewer is reading a deployed stack, each
+lookup is a normal DynamoDB read through the query function.
+
+![Asking which principal stopped logging, with the records used](images/plain-english-ask.png)

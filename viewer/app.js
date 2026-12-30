@@ -42,6 +42,7 @@ document.getElementById("apply").addEventListener("click", () => {
   refresh();
 });
 document.getElementById("import").addEventListener("click", importLogs);
+document.getElementById("ask").addEventListener("click", askQuestion);
 document.getElementById("export").addEventListener("click", exportReport);
 document.getElementById("timeline-play").addEventListener("click", togglePlayback);
 document.getElementById("timeline-slider").addEventListener("input", (event) => {
@@ -84,6 +85,7 @@ init();
 
 async function init() {
   const source = await getJson("/api/source");
+  renderAskPanel(source.ask || {});
   if (source.mode === "aws") {
     document.getElementById("import-panel").hidden = true;
     document.getElementById("source-note").textContent =
@@ -138,6 +140,83 @@ async function exportReport() {
   status.textContent = "Downloaded incident-report.html.";
 }
 
+function renderAskPanel(ask) {
+  const status = document.getElementById("ask-status");
+  const form = document.getElementById("ask-form");
+  if (ask.enabled) {
+    form.hidden = false;
+    status.textContent = `Answers come from ${ask.model || "the local model"} and the records it looks up.`;
+    return;
+  }
+  form.hidden = true;
+  status.textContent = "Plain-English questions are off until a local model is configured.";
+}
+
+async function askQuestion() {
+  const status = document.getElementById("ask-status");
+  const answer = document.getElementById("ask-answer");
+  const question = document.getElementById("ask-question").value.trim();
+  if (!question) {
+    status.textContent = "Enter a question about the audit graph.";
+    return;
+  }
+  status.textContent = "Asking the local model…";
+  answer.hidden = true;
+  const range = Object.fromEntries(new URLSearchParams(filterRange()));
+  const response = await fetch("/api/ask", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({question, start: range.start || "", end: range.end || ""}),
+  });
+  const payload = await response.json();
+  if (!response.ok || payload.error) {
+    status.textContent = payload.error || "The local model could not answer.";
+    return;
+  }
+  status.textContent = `Answered with ${payload.toolCalls || 0} lookup${payload.toolCalls === 1 ? "" : "s"}.`;
+  renderAskAnswer(payload);
+}
+
+function renderAskAnswer(payload) {
+  const answer = document.getElementById("ask-answer");
+  const citations = payload.citations || [];
+  const citationHtml = citations.length
+    ? `<div class="history"><h2>Records used</h2>${citations.map((item, index) => `
+        <button class="citation" type="button" data-citation="${index}">
+          ${escapeHtml(item.label || item.id || "record")}
+          <span>${escapeHtml([item.time, item.reason].filter(Boolean).join(" · "))}</span>
+        </button>`).join("")}</div>`
+    : `<p class="muted">The model did not cite a stored record.</p>`;
+  answer.hidden = false;
+  const visible = stripThink(payload.answer || "");
+  answer.innerHTML = `<div class="ask-answer"><p>${escapeHtml(visible).replaceAll("\n", "<br>")}</p>${citationHtml}</div>`;
+  answer.querySelectorAll(".citation").forEach((button) => {
+    button.addEventListener("click", () => jumpToCitation(citations[Number(button.dataset.citation)]));
+  });
+}
+
+function jumpToCitation(citation) {
+  const view = (citation && citation.view) || {};
+  if (view.principal) els.principal.value = view.principal;
+  if (view.resource) els.resource.value = view.resource;
+  if (view.question === "impact") {
+    els.impactFocus.value = view.kind === "principal" ? "principal" : "resource";
+    if (view.kind === "principal" && view.focus) els.principal.value = view.focus;
+    if (view.kind !== "principal" && view.focus) els.resource.value = view.focus;
+  }
+  if (view.question) {
+    state.question = view.question;
+    document.querySelectorAll(".question").forEach((item) => {
+      item.classList.toggle("active", item.dataset.question === state.question);
+    });
+  }
+  stopPlayback();
+  state.cursor = -1;
+  state.diffBefore = "";
+  state.diffAfter = "";
+  refresh();
+}
+
 async function importLogs() {
   const path = document.getElementById("import-path").value.trim();
   const fileInput = document.getElementById("import-files");
@@ -161,10 +240,26 @@ async function importLogs() {
     status.textContent = payload.error;
     return;
   }
-  const counts = payload.counts || {};
-  status.textContent = `Imported ${payload.imported}: ${counts.stored || 0} stored, ${counts.duplicate || 0} duplicates, ${counts.skipped || 0} skipped.`;
+  status.textContent = formatImportResult(payload);
   fileInput.value = "";
   await init();
+}
+
+function formatImportResult(payload) {
+  const counts = payload.counts || {};
+  const parts = [
+    `${counts.stored || 0} stored`,
+    `${counts.duplicate || 0} duplicates`,
+    `${counts.skipped || 0} skipped`,
+    `${counts.malformed || 0} malformed`,
+    `${counts.oversized || 0} oversized`,
+  ];
+  let text = `Imported ${payload.imported}: ${parts.join(", ")}.`;
+  const skipped = payload.skippedFiles || [];
+  const oversized = payload.oversizedFiles || [];
+  if (skipped.length) text += ` Skipped files: ${skipped.join(", ")}.`;
+  if (oversized.length) text += ` Oversized files: ${oversized.join(", ")}.`;
+  return text;
 }
 
 function fileToBase64(file) {
@@ -868,6 +963,14 @@ async function getJson(url) {
     throw new Error(payload.error || `Request failed: ${response.status}`);
   }
   return payload;
+}
+
+function stripThink(value) {
+  return String(value || "")
+    .replace(/<think\b[^>]*>[\s\S]*?<\/think>/gi, "")
+    .replace(/<think\b[^>]*>[\s\S]*$/i, "")
+    .replace(/<\/?think\b[^>]*>/gi, "")
+    .trim();
 }
 
 function escapeHtml(value) {
