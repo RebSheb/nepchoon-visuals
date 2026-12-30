@@ -93,6 +93,47 @@ def test_wrap_label_keeps_a_long_action_name_readable():
     assert short == ["web-sg"]
 
 
+def test_overview_pack_fits_the_sample_graph_in_a_short_panel():
+    payload = _layout(
+        """(() => {
+          const groups = [
+            {title: 'IAM', nodes: [{id: 'a'}, {id: 'b'}, {id: 'c'}]},
+            {title: 'S3', nodes: [{id: 'd'}]},
+            {title: 'EC2 / VPC', nodes: [{id: 'e'}, {id: 'f'}, {id: 'g'}, {id: 'h'}, {id: 'i'}, {id: 'j'}, {id: 'k'}]},
+            {title: 'Lambda', nodes: [{id: 'l'}]},
+            {title: 'RDS', nodes: [{id: 'm'}]},
+            {title: 'CloudTrail', nodes: [{id: 'n'}]}
+          ];
+          const tall = layout.chooseOverviewPack(groups, 900, 860);
+          const wide = layout.chooseOverviewPack(groups, 560, 860);
+          const narrow = layout.chooseOverviewPack(groups, 380, 530);
+          return {
+            tallColumns: tall.packed.length,
+            tallHeight: tall.height,
+            wideColumns: wide.packed.length,
+            wideHeight: wide.height,
+            narrowColumns: narrow.packed.length,
+            narrowHeight: narrow.height,
+            narrowTitles: narrow.packed.map((column) => column.map((group) => group.title))
+          };
+        })()"""
+    )
+    assert payload["tallColumns"] == 1
+    assert payload["tallHeight"] <= 900
+    assert payload["wideColumns"] == 2
+    assert payload["wideHeight"] <= 560
+    assert payload["narrowColumns"] == 2
+    assert payload["narrowHeight"] <= 380
+    assert sorted(title for column in payload["narrowTitles"] for title in column) == [
+        "CloudTrail",
+        "EC2 / VPC",
+        "IAM",
+        "Lambda",
+        "RDS",
+        "S3",
+    ]
+
+
 def test_count_labels_sit_off_the_line():
     placed = _layout(
         """layout.placeCountLabels([

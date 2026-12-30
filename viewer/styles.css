@@ -141,7 +141,7 @@ h2 { font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; color: 
 .panel-head p { overflow-wrap: anywhere; }
 .graph {
   position: relative;
-  min-height: 620px;
+  min-height: 0;
   background:
     linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px) 0 0 / 48px 48px,
     var(--panel-2);
@@ -219,7 +219,7 @@ h2 { font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; color: 
   .layout.right-collapsed { grid-template-columns: 196px minmax(0, 1fr) 48px; }
   .layout.left-collapsed.right-collapsed { grid-template-columns: 48px minmax(0, 1fr) 48px; }
   .panel { padding: 14px; }
-  .graph, .graph svg { min-height: 480px; }
+  .graph, .graph svg { min-height: 0; }
 }
 @media (max-width: 860px) {
   .layout,

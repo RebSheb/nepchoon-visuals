@@ -475,17 +475,22 @@ function renderGraph(graph) {
   const columns = columnize(nodes, graph.mode, edges);
   const impact = graph.mode === "impact";
   const availableWidth = Math.max(els.graph.clientWidth - 8, 320);
+  const availableHeight = graphAvailableHeight();
   const layout = impact
     ? impactLayout(columns, availableWidth)
-    : defaultLayout(columns, availableWidth);
+    : (graph.mode === "overview"
+      ? overviewLayout(columns, availableWidth, availableHeight)
+      : defaultLayout(columns, availableWidth));
   const positions = layout.positions;
   const nodeW = layout.nodeW || NODE_W;
+  const nodeH = layout.nodeH || NODE_H;
+  const drawColumns = layout.columns || columns;
 
   const edgeSvg = impact
     ? renderImpactEdges(uniqueImpactEdges(edges), positions, layout)
     : renderDefaultEdges(edges, positions, graph.mode, nodeW);
 
-  const columnSvg = columns.map((column, columnIndex) => {
+  const columnSvg = drawColumns.map((column, columnIndex) => {
     const x = layout.columnX[columnIndex];
     return `<text class="column-label" x="${x}" y="22" text-anchor="middle">${escapeHtml(column.title)}</text>`;
   }).join("");
@@ -498,19 +503,26 @@ function renderGraph(graph) {
     const stroke = node.focus ? "#ffffff" : color;
     const typeName = node.subtitle || node.kind;
     const tip = `${node.label} · ${typeName}`;
-    const lines = AuditGraphLayout.wrapLabel(node.label, labelLimit(nodeW, LABEL_CHARS));
+    const limit = labelLimit(nodeW, LABEL_CHARS);
+    const lines = layout.singleLine
+      ? [AuditGraphLayout.shortLabel(node.label, limit)]
+      : AuditGraphLayout.wrapLabel(node.label, limit);
+    const showType = nodeH >= 40;
     const labelSvg = lines.map((line, index) => {
-      const lineY = lines.length === 1 ? y - 4 : y - 10 + index * 13;
+      const lineY = lines.length === 1 ? (showType ? y - 4 : y + 4) : y - 10 + index * 13;
       return `<text x="${x - nodeW / 2 + 30}" y="${lineY}" fill="#e7eef3" font-size="12">${escapeHtml(line)}</text>`;
     }).join("");
     const subY = lines.length === 1 ? y + 14 : y + 18;
+    const typeSvg = showType
+      ? `<text x="${x - nodeW / 2 + 30}" y="${subY}" fill="#9aadb8" font-size="11">${escapeHtml(shortLabel(typeName, labelLimit(nodeW, SUBTITLE_CHARS)))}</text>`
+      : "";
     return `
       <g class="node-card" data-id="${escapeHtml(node.id)}" data-kind="${node.kind}" title="${escapeHtml(tip)}">
         <title>${escapeHtml(tip)}</title>
-        <rect x="${x - nodeW / 2}" y="${y - NODE_H / 2}" width="${nodeW}" height="${NODE_H}" rx="10" fill="#132028" stroke="${stroke}" stroke-width="${node.focus ? 2.4 : 1.4}" />
+        <rect x="${x - nodeW / 2}" y="${y - nodeH / 2}" width="${nodeW}" height="${nodeH}" rx="10" fill="#132028" stroke="${stroke}" stroke-width="${node.focus ? 2.4 : 1.4}" />
         <circle cx="${x - nodeW / 2 + 16}" cy="${y}" r="6" fill="${color}" />
         ${labelSvg}
-        <text x="${x - nodeW / 2 + 30}" y="${subY}" fill="#9aadb8" font-size="11">${escapeHtml(shortLabel(typeName, labelLimit(nodeW, SUBTITLE_CHARS)))}</text>
+        ${typeSvg}
       </g>
     `;
   }).join("");
@@ -519,6 +531,85 @@ function renderGraph(graph) {
   els.graph.querySelectorAll(".node-card").forEach((node) => {
     node.addEventListener("click", () => focusNode(node.dataset.id, node.dataset.kind));
   });
+}
+
+function graphAvailableHeight() {
+  const graphTop = els.graph.getBoundingClientRect().top;
+  const timeline = document.getElementById("timeline");
+  const timelineHeight = timeline ? timeline.offsetHeight : 0;
+  return Math.max(window.innerHeight - graphTop - timelineHeight - 28, 260);
+}
+
+function overviewLayout(columns, availableWidth, availableHeight) {
+  const principals = (columns.find((column) => column.title === "PRINCIPALS") || { nodes: [] }).nodes;
+  const resourceColumn = columns.find((column) => column.groups) || { groups: [], nodes: [] };
+  const pack = AuditGraphLayout.chooseOverviewPack(resourceColumn.groups || [], availableHeight, availableWidth);
+  const metrics = pack.metrics;
+  const resourceColumns = pack.packed;
+  const columnCount = 1 + resourceColumns.length;
+  const width = Math.max(
+    pack.padX * 2 + columnCount * pack.nodeW + Math.max(columnCount - 1, 0) * pack.gutter,
+    availableWidth || 0,
+  );
+  const gutter = columnCount > 1
+    ? (width - pack.padX * 2 - columnCount * pack.nodeW) / (columnCount - 1)
+    : pack.gutter;
+  const height = Math.max(pack.height, metrics.padTop + principals.length * (metrics.nodeH + metrics.rowGap));
+  const positions = {};
+  const columnX = [];
+  const headers = [];
+  const drawColumns = [{ title: "PRINCIPALS", nodes: principals }];
+
+  const principalX = pack.padX + pack.nodeW / 2;
+  columnX.push(principalX);
+  const principalBlock = principals.length * metrics.nodeH + Math.max(principals.length - 1, 0) * metrics.rowGap;
+  const principalStart = metrics.padTop + Math.max((height - metrics.padTop - metrics.padBottom - principalBlock) / 2, 0);
+  principals.forEach((node, index) => {
+    positions[node.id] = {
+      x: principalX,
+      y: principalStart + metrics.nodeH / 2 + index * (metrics.nodeH + metrics.rowGap),
+      node,
+      column: 0,
+    };
+  });
+
+  resourceColumns.forEach((groups, resourceIndex) => {
+    const columnIndex = resourceIndex + 1;
+    const x = pack.padX + pack.nodeW / 2 + columnIndex * (pack.nodeW + gutter);
+    columnX.push(x);
+    drawColumns.push({
+      title: resourceIndex === 0 ? "RESOURCES" : "",
+      nodes: groups.flatMap((group) => group.nodes),
+      groups,
+    });
+    let cursor = metrics.padTop;
+    groups.forEach((group, groupIndex) => {
+      if (groupIndex) cursor += metrics.groupGap;
+      headers.push({ x, y: cursor + 11, text: group.title });
+      cursor += metrics.groupHeader;
+      group.nodes.forEach((node, index) => {
+        positions[node.id] = {
+          x,
+          y: cursor + metrics.nodeH / 2 + index * (metrics.nodeH + metrics.rowGap),
+          node,
+          column: columnIndex,
+        };
+      });
+      cursor += group.nodes.length * metrics.nodeH + Math.max(group.nodes.length - 1, 0) * metrics.rowGap;
+    });
+  });
+
+  return {
+    width,
+    height,
+    positions,
+    columnX,
+    headers,
+    nodeW: pack.nodeW,
+    nodeH: metrics.nodeH,
+    singleLine: pack.singleLine,
+    columns: drawColumns,
+  };
 }
 
 function labelLimit(nodeW, base) {

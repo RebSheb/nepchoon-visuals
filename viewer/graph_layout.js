@@ -175,6 +175,108 @@
     return placed;
   }
 
+  const OVERVIEW_METRICS = {
+    comfortable: { nodeH: 48, rowGap: 10, groupHeader: 18, groupGap: 10, padTop: 40, padBottom: 16 },
+    compact: { nodeH: 34, rowGap: 4, groupHeader: 14, groupGap: 6, padTop: 28, padBottom: 10 },
+  };
+
+  function groupedBlockHeight(groups, metrics) {
+    return (groups || []).reduce((height, group, index) => {
+      const nodes = group.nodes.length * metrics.nodeH + Math.max(group.nodes.length - 1, 0) * metrics.rowGap;
+      return height + (index ? metrics.groupGap : 0) + metrics.groupHeader + nodes;
+    }, 0);
+  }
+
+  function packedHeight(groups, metrics) {
+    if (!groups || !groups.length) return metrics.padTop + metrics.nodeH + metrics.padBottom;
+    return metrics.padTop + groupedBlockHeight(groups, metrics) + metrics.padBottom;
+  }
+
+  function splitGroupsIntoColumns(groups, metrics, columnCount) {
+    const count = Math.max(columnCount || 1, 1);
+    const columns = Array.from({ length: count }, () => []);
+    const heights = Array(count).fill(0);
+    (groups || []).forEach((group) => {
+      let target = 0;
+      for (let index = 1; index < count; index += 1) {
+        if (heights[index] < heights[target]) target = index;
+      }
+      const block = metrics.groupHeader
+        + group.nodes.length * metrics.nodeH
+        + Math.max(group.nodes.length - 1, 0) * metrics.rowGap;
+      columns[target].push(group);
+      heights[target] += (columns[target].length > 1 ? metrics.groupGap : 0) + block;
+    });
+    return columns.filter((column) => column.length);
+  }
+
+  function overviewPackWidth(columnCount, nodeW, gutter, padX) {
+    return padX * 2 + columnCount * nodeW + Math.max(columnCount - 1, 0) * gutter;
+  }
+
+  function splitTallGroups(groups, maxNodes) {
+    const split = [];
+    (groups || []).forEach((group) => {
+      if (group.nodes.length <= maxNodes) {
+        split.push(group);
+        return;
+      }
+      for (let index = 0; index < group.nodes.length; index += maxNodes) {
+        split.push({
+          title: group.title,
+          nodes: group.nodes.slice(index, index + maxNodes),
+        });
+      }
+    });
+    return split;
+  }
+
+  function chooseOverviewPack(groups, availableHeight, availableWidth) {
+    const attempts = [
+      { name: "comfortable", columns: 1, nodeW: 220, gutter: 72, padX: 24 },
+      { name: "compact", columns: 1, nodeW: 200, gutter: 56, padX: 18 },
+      { name: "comfortable", columns: 2, nodeW: 196, gutter: 48, padX: 18 },
+      { name: "compact", columns: 2, nodeW: 168, gutter: 28, padX: 12 },
+    ];
+    let fallback = null;
+    for (const attempt of attempts) {
+      const metrics = OVERVIEW_METRICS[attempt.name];
+      let packed = attempt.columns === 1
+        ? [groups || []]
+        : splitGroupsIntoColumns(groups, metrics, 2);
+      if (attempt.columns === 2) {
+        const unsplitHeight = Math.max(...packed.map((column) => packedHeight(column, metrics)));
+        if (unsplitHeight > availableHeight) {
+          packed = splitGroupsIntoColumns(splitTallGroups(groups, 4), metrics, 2);
+        }
+      }
+      const columnCount = 1 + packed.length;
+      let nodeW = attempt.nodeW;
+      const minWidth = overviewPackWidth(columnCount, 132, attempt.gutter, attempt.padX);
+      if (availableWidth && minWidth > availableWidth) continue;
+      if (availableWidth) {
+        const fitNode = Math.floor(
+          (availableWidth - attempt.padX * 2 - Math.max(columnCount - 1, 0) * attempt.gutter) / columnCount,
+        );
+        nodeW = Math.max(132, Math.min(attempt.nodeW, fitNode));
+      }
+      const height = Math.max(...packed.map((column) => packedHeight(column, metrics)), packedHeight([], metrics));
+      const choice = {
+        metrics,
+        packed,
+        nodeW,
+        gutter: attempt.gutter,
+        padX: attempt.padX,
+        height,
+        singleLine: attempt.name === "compact" || nodeW < 180,
+      };
+      fallback = choice;
+      const width = overviewPackWidth(columnCount, nodeW, attempt.gutter, attempt.padX);
+      if (height <= availableHeight && (!availableWidth || width <= availableWidth + 1)) return choice;
+    }
+    return fallback;
+  }
+
   function countCrossings(left, right, edges) {
     const leftRank = rankMap(left);
     const rightRank = rankMap(right);
@@ -209,5 +311,10 @@
     orderColumnsByBarycentre,
     placeCountLabels,
     countCrossings,
+    OVERVIEW_METRICS,
+    groupedBlockHeight,
+    packedHeight,
+    splitGroupsIntoColumns,
+    chooseOverviewPack,
   };
 });
